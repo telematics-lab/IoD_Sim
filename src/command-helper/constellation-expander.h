@@ -54,9 +54,53 @@ class ConstellationExpander
     static std::vector<rapidyyjson::Value> ExpandConstellation(
         const rapidyyjson::Value& templateSat,
         const std::string& scenarioPath,
-        rapidyyjson::Document::AllocatorType& allocator);
+        rapidyyjson::Document::AllocatorType& allocator,
+        const rapidyyjson::Value* globalOrigin = nullptr);
 
   private:
+    /**
+     * \brief The (longitude, offset) pair that places a satellite over a given point of the
+     * Earth at simulation time 0.
+     *
+     * It acts as the zero of the orbital grid: the per-orbit longitude spacing and the
+     * per-satellite in-plane spacing are added on top of it.
+     */
+    struct OrbitAnchor
+    {
+        double longitude = 0.0; //!< GeoLeoOrbitMobility "Longitude" attribute, in degrees
+        double offset = 0.0;    //!< GeoLeoOrbitMobility "Offset" attribute, in degrees
+    };
+
+    /**
+     * \brief Resolve the orbital anchor of a constellation from its origin definition.
+     *
+     * Inverts the GeoLeoOrbitMobility placement equations so that a satellite carrying the
+     * returned attributes sits exactly over the origin at simulation time 0. A null or empty
+     * origin yields the neutral anchor (0, 0), i.e. the historical placement.
+     *
+     * \param origin The "origin" object, or nullptr when none is defined
+     * \param inclinationDeg Inclination of the orbital plane, in degrees
+     * \param retrograde Whether the orbit is flown against the Earth rotation
+     * \return The anchor to add to every satellite of that orbital plane
+     */
+    static OrbitAnchor ResolveAnchor(const rapidyyjson::Value* origin,
+                                     double inclinationDeg,
+                                     bool retrograde);
+
+    /**
+     * \brief Pick the origin definition that applies at one level of the configuration.
+     *
+     * Origins nest: an orbit block's "origin" shadows its "!constellation" one, which in turn
+     * shadows the scenario-wide one. Each call resolves one step of that chain.
+     *
+     * \param definition The object that may carry its own "origin" (a "!constellation" block,
+     *                   or one of its orbit definitions)
+     * \param inherited The origin inherited from the enclosing level, or nullptr
+     * \return The applicable origin object, or nullptr when none is defined
+     */
+    static const rapidyyjson::Value* SelectOrigin(const rapidyyjson::Value& definition,
+                                                  const rapidyyjson::Value* inherited);
+
     /**
      * \brief Expand constellation from TLE/TSE file(s).
      * \param constellationDef The "!constellation" object definition
@@ -76,24 +120,28 @@ class ConstellationExpander
      * \param constellationDef The "!constellation" object definition
      * \param templateSat The template satellite configuration (without constellation parameter)
      * \param allocator The JSON allocator to use for creating values
+     * \param origin The origin object anchoring the constellation, or nullptr
      * \return A vector of satellite configurations distributed uniformly across orbits
      */
     static std::vector<rapidyyjson::Value> ExpandUniformOrbits(
         const rapidyyjson::Value& constellationDef,
         const rapidyyjson::Value& templateSat,
-        rapidyyjson::Document::AllocatorType& allocator);
+        rapidyyjson::Document::AllocatorType& allocator,
+        const rapidyyjson::Value* origin);
 
     /**
      * \brief Create a single satellite configuration.
      * \param constellationDef The "!constellation" object definition
      * \param templateSat The template satellite configuration (without constellation parameter)
      * \param allocator The JSON allocator to use for creating values
+     * \param origin The origin object anchoring the satellite, or nullptr
      * \return A vector containing a single satellite configuration
      */
     static std::vector<rapidyyjson::Value> ExpandSingleSat(
         const rapidyyjson::Value& constellationDef,
         const rapidyyjson::Value& templateSat,
-        rapidyyjson::Document::AllocatorType& allocator);
+        rapidyyjson::Document::AllocatorType& allocator,
+        const rapidyyjson::Value* origin);
 
     /**
      * \brief Create a copy of the template satellite without the constellation parameter.

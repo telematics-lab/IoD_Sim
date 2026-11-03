@@ -59,6 +59,7 @@ set(Tests
   leo-car-move-tracing.json
   leo-nr-multibeam-handover.json
   leo-constellation-uniform-orbits.json
+  leo-origin-anchor.json
   leo-nr-udp.json
   taxi-all-example-trace.json
 )

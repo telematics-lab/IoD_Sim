@@ -1548,7 +1548,7 @@ Furthermore, also in this case we see specifically the geocentric mobility model
 ### Generative Command: `!constellation`
 **Description:** Automates the creation of complex satellite constellations. Instead of specifying hundreds of singular `leo-sats` blocks manually, this generative macro parses multiple nodes structurally.
 
-It supports two main generation modes: `file` (working with TLE datasets) and `uniform-orbits`.
+It supports three generation modes: `file` (working with TLE datasets), `uniform-orbits` and `one` (a single satellite on an explicit orbit).
 
 #### Distribution: `file`
 Downloads OR reads a TLE payload file, assigning the SGP4 mobility model automatically to each satellite entry found within.
@@ -1584,7 +1584,8 @@ Generates satellites distributed uniformly across a given number of orbital plan
 
 **Parameters:**
 - `distribution` (string): Must be `"uniform-orbits"`.
-- `orbits` (array): Array defining specific uniform orbit blocks. Each block specifies: `height`, `inclination`, `orbits-per-longitude`, `sats-per-orbit`.
+- `orbits` (array): Array defining specific uniform orbit blocks. Each block specifies: `height`, `inclination`, `orbits-per-longitude`, `sats-per-orbit`, and optionally `retrograde-orbit`.
+- `origin` (object, optional): Overrides the scenario-wide `origin` for this constellation only. It can also be set inside a single orbit block (or inside `orbit` for the `one` distribution) to anchor just that block. See [Anchoring a constellation: `origin`](#anchoring-a-constellation-origin).
 
 **Example:**
 ```json
@@ -1604,6 +1605,71 @@ Generates satellites distributed uniformly across a given number of orbital plan
   }
 ]
 ```
+
+---
+
+## Anchoring a constellation: `origin`
+
+`origin` is a **top-level** scenario key naming the point of the Earth the simulation is about. It is the zero of the orbital grid: with an `origin` set and no extra offsets, the first satellite of every orbital plane flies exactly over it at simulation time 0, and the rest of the constellation is laid out around it as usual.
+
+Without `origin`, the first satellite of each plane starts at *(inclination° N, 0° E)*.
+
+```json
+{
+  "name": "leo-origin-anchor",
+  "origin": {
+    "latitude": 41.9028,
+    "longitude": -12.4964,
+    "pass": "ascending"
+  },
+  "leo-sats": [ /* ... */ ]
+}
+```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `latitude` | double | - | Latitude of the area of interest, in degrees, within `[-90, 90]`. |
+| `longitude` | double | - | Longitude of the area of interest, in degrees. |
+| `pass` | string | `"ascending"` | Whether the anchored satellite is climbing north (`"ascending"`) or heading south (`"descending"`) as it crosses the origin. |
+
+#### Per-constellation and per-orbit `origin`
+
+`origin` can be set at three levels. For each orbit block the innermost one wins:
+
+1. inside the orbit block (an element of `orbits`, or `orbit` for the `one` distribution);
+2. inside the `!constellation` block;
+3. at the top level of the scenario.
+
+Here the first constellation inherits the top-level origin and the second sets its own:
+
+```json
+"origin": { "latitude": 42.3601, "longitude": -71.0589 },
+"leo-sats": [
+  {
+    // No origin of its own: anchored over Boston by the top-level key.
+    "!constellation": {
+      "distribution": "uniform-orbits",
+      "orbits": [
+        { "height": 550.0, "inclination": 53.0, "orbits-per-longitude": 6, "sats-per-orbit": 4 }
+      ]
+    }
+  },
+  {
+    // Anchored over Rome instead, crossing it southbound.
+    "!constellation": {
+      "distribution": "uniform-orbits",
+      "origin": { "latitude": 41.9028, "longitude": 12.4964, "pass": "descending" },
+      "orbits": [
+        { "height": 1200.0, "inclination": 87.9, "orbits-per-longitude": 4, "sats-per-orbit": 3 }
+      ]
+    }
+  }
+]
+```
+
+`analysis/leo-groundtrack.py` follows the same precedence. When the shells sit over different origins, it draws each origin's star in its shell's colour and appends the origin to that shell's legend entry. The elevation panel then plots each shell over its own origin.
+
+**Edge cases** An orbit never goes past `|latitude| = inclination`. If the origin is outside that band (e.g. latitude 60° on a 45°-inclined orbit), the first satellite starts at the origin's longitude and at the highest latitude the orbit reaches, here 45°.
 
 ---
 
@@ -1869,6 +1935,7 @@ The `IoD-Sim` repository includes several python scripts and tools to help you d
 ### 1. Visualization & Analysis
 - **`analysis/leo-geo-view.py`**: A very useful tool for visualizing the geographic layout, orbits, and movements of your nodes (satellites and ground vehicles) using the scenario JSON configuration.
 - **`analysis/plot-leo-nr-ue-stats.py`**: A plotting tool dedicated to parsing and visualizing UE (User Equipment) statistics from your NR-LEO simulations, making it easier to analyze throughput, latency, and packet loss.
+- **`analysis/leo-groundtrack.py`**: Similar to leo-geo-view.py but the ground track of every satellite goes on an equirectangular world map, with a marker where each one starts and the origin itself. Below the map, a second panel shows the best elevation angle the constellation offers over the origin through the run. The script reads `leo-sat-trace.csv` and the `config.json` the run saved beside it.
 
 ### 2. Scenario Generation
 - **`tools/generate-leo-congestion-scenario.py`**: Automatically generates LEO congestion example configurations. This script is handy for creating heavy-load scenarios to test the limits of your topology or the NR MAC schedulers.

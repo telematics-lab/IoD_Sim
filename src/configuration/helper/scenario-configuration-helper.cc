@@ -979,8 +979,15 @@ ScenarioConfigurationHelper::InitializeConfiguration(int argc, char** argv)
                 }
                 else if (hasConstellation)
                 {
+                    // Scenario-wide area of interest, if any: it anchors every generated
+                    // constellation unless the "!constellation" block overrides it.
+                    const rapidyyjson::Value* globalOrigin =
+                        m_config.HasMember("origin") ? &m_config["origin"] : nullptr;
                     std::vector<rapidyyjson::Value> expandedObjects =
-                        ConstellationExpander::ExpandConstellation(obj, scenarioPath, allocator);
+                        ConstellationExpander::ExpandConstellation(obj,
+                                                                   scenarioPath,
+                                                                   allocator,
+                                                                   globalOrigin);
                     for (auto& expandedObj : expandedObjects)
                     {
                         // Values are already on the allocator's pool, just move them in
