@@ -235,6 +235,13 @@ class Scenario
     void DroneCourseChange(std::string context, Ptr<const MobilityModel> model);
     void LeoSatCourseChange(std::string context, Ptr<const MobilityModel> model);
     void VehicleCourseChange(std::string context, Ptr<const MobilityModel> model);
+    /// Entity key and index of a node, as in node-roles.csv (e.g. "ZSPs[0]"), or "epc"
+    std::string GetEntityKeyIndex(Ptr<const Node> node) const;
+    /// Open terrestrial-gnb-trace.csv and hook every non-satellite gNB node to it
+    void InitializeTerrestrialGnbTrace();
+    void TerrestrialGnbCourseChange(Ptr<const MobilityModel> model);
+    /// Write ground-stations.csv with the islDelayMode ground stations of every NR layer
+    void WriteGroundStations() const;
     void DumpNodeInfo() const;
     void ConfigureSimulator();
     void AttachAllNrUesToGnbs();
@@ -305,6 +312,7 @@ class Scenario
     std::array<std::vector<Ptr<Object>>, N_LAYERS> m_protocolStacks;
     Ptr<OutputStreamWrapper> m_leoSatTraceStream;
     Ptr<OutputStreamWrapper> m_vehicleTraceStream;
+    Ptr<OutputStreamWrapper> m_terrestrialGnbTraceStream;
 
     // NR gNB and UE tracking for proper attachment
     void AttachUes(const std::map<uint32_t, std::vector<Ptr<NetDevice>>>& gnbByNetId,

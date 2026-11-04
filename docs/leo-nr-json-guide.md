@@ -217,6 +217,28 @@ In the `phyLayer` settings, we can configure a physical layer of type `nr` which
 - `sinr-distance-dynamic`: Dynamically attaches the UE in the background to the first gNB that satisfies the minimum SINR requirements for the distance, checking every second. It relies on the `DistanceSinrTable` parameter defined in the handover configuration. `NrSinrDistanceHandoverAlgorithm` should be used.
 - `none`: Does not perform attachment.
 
+Whatever the method, a UE device is only offered the gNBs it can hear: those transmitting on its own spectrum channel (`channelId`, `channelBands`). This matters as soon as one NR layer carries more than one channel, e.g. a satellite network and a terrestrial one: without it, `closest` would attach a terrestrial UE to the nearest satellite, and `max-rsrp` would configure it with another network's numerology. A UE channel that no gNB transmits on is a fatal error.
+
+### `initialAssociation`
+**Optional**
+**Type:** `object`
+**Description:** Beam sweep of the `max-rsrp` initial access. For each candidate cell, the UE estimates the RSRP of every Kronecker beam of the gNB panel built from one row angle and one column angle, and camps on the cell with the best one. NR's default sweep is a 2x2 grid (`[0, 90]` each way), which is too coarse for sector panels: a UE that falls between beams can rank a back lobe above the sector facing it.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `rowAngles` | array[double] | `[0, 90]` | Elevation beams, in degrees, 90 being the panel broadside. |
+| `columnAngles` | array[double] | `[0, 90]` | Azimuth beams, in degrees, 90 being the panel broadside. |
+| `handoffMargin` | double | `0` | Cells within this many dB of the best one are drawn at random. |
+
+**Example** (15 deg steps over +/-60 deg in azimuth, 10 deg over +/-20 deg in elevation):
+```json
+"attachMethod": "max-rsrp",
+"initialAssociation": {
+  "columnAngles": [30, 45, 60, 75, 90, 105, 120, 135, 150],
+  "rowAngles": [70, 80, 90, 100, 110]
+}
+```
+
 ### `advancedOptions`
 **Optional**
 **Type:** `object`
@@ -1270,7 +1292,11 @@ Furthermore, using the `antennaModel` parameter, it is possible to specify the a
 ### `netDevices[i].channelId`
 **Type:** `uint32_t`
 **Default:** `0`
-**Description:** The ID of the channel to which the device will tune. This corresponds to the index of the channel configuration in the `bands` array.
+**Description:** The ID of the channel to which the device will tune. This corresponds to the index of the channel configuration in the `channels` array.
+
+Each channel has its own propagation scenario, so one NR layer can hold networks of different kinds, e.g. an `NTN-Urban` channel for the satellites and a `UMa` one for terrestrial cells. A node that must reach both, such as a vehicle, carries one UE device per channel: each attaches and hands over within its own network, and each gets its own IP address and IMSI. `scenario/leo-nr-rome-tn-ntn.json` is a complete example.
+
+The terrestrial channels (`UMa`, `UMi`, `RMa`, `InH`) also work with geocentric mobility models: heights are taken as the geographic altitude of each end, and the 2D distance from their true ECEF distance, as the TR 38.901 formulas expect.
 
 ### `netDevices[i].channelBands`
 **Type:** `array[uint32_t]`
@@ -1291,7 +1317,9 @@ Each filter is composed of a `ccId` and `bwpId`. The `ccId` is the ID of the com
 - `index`: (Only for `mode="node"`) The index of the node in the container (0, 1, ...).
 - `coordinates`: Coordinate system for `point` mode (default: `geocentric`, optional `geographic`).
 - `position`: Coordinates [x, y, z] for `point` mode.
-- `precision`: Update interval for directivity (e.g., "100ms").
+- `precision`: Update interval for directivity (e.g., "100ms"). Default: `"100ms"`. A mode with nothing to point at yet, such as `nearest-ue` on a gNB configured before its UEs, keeps retrying at this interval.
+
+For NR devices the panel is normally steered electronically by the beamforming, so only the antenna element is pointed. The TR 38.901 sector element (`ns3::ThreeGppAntennaModel`) has no orientation of its own, so for it the whole panel is rotated instead, broadside towards the target. To model a fixed sector, point it at a ground point: for a 25 m mast with 12 deg downtilt, the point about 118 m away at the sector azimuth.
 
 **Example (Node Mode):**
 ```json
@@ -1925,6 +1953,23 @@ Selects a specific NetDevice (e.g., index 1) on the node.
   "deviceIndex": 1
 }
 ```
+
+---
+
+## Output traces of LEO / NR runs
+
+Besides the ns-3 and NR statistics, a run writes these CSV files in its results folder.
+
+| File | Written when | Columns |
+|------|--------------|---------|
+| `leo-sat-trace.csv` | the scenario has `leo-sats` | `Time,Node,X,Y,Z,Latitude,Longitude,Altitude` |
+| `vehicle-trace.csv` | the scenario has `vehicles` | `Time,Node,X,Y,Z,Latitude,Longitude,Altitude,NearestSatId,NearestSatElevationAngle` |
+| `terrestrial-gnb-trace.csv` | a node that is not a satellite hosts an NR gNB | `Time,Node,KeyIndex,CellIds,X,Y,Z,Latitude,Longitude,Altitude` |
+| `ground-stations.csv` | an NR layer has `islDelayMode` | `PhyLayer,GroundStation,Latitude,Longitude,Altitude,X,Y,Z` |
+| `isl-delay-trace.csv` | `islDelayMode.updateLog` is `true` | `Time,GNbNodeId,Attached,NextHopPath,TotalDelay,GsCoords,SatX,SatY,SatZ` |
+| `node-roles.csv` | always | `NodeId,KeyIndex,NetDevicesCount,NetDeviceTypes,IpAddresses,CellIds` |
+
+`X, Y, Z` are geocentric (ECEF) metres, and `Latitude, Longitude, Altitude` geographic degrees and metres.
 
 ---
 

@@ -140,6 +140,9 @@ Scenario::Scenario(int argc, char** argv)
             << std::endl;
     }
 
+    InitializeTerrestrialGnbTrace();
+    WriteGroundStations();
+
     // DebugHelper::ProbeNodes();
     ConfigureSimulator();
 }
@@ -916,6 +919,162 @@ Scenario::GetNetId(Ptr<NetDevice> dev) const
     }
 
     return std::nullopt;
+}
+
+std::string
+Scenario::GetEntityKeyIndex(Ptr<const Node> node) const
+{
+    const std::vector<std::pair<std::string, const NodeContainer*>> entities = {
+        {"nodes", &m_plainNodes},
+        {"drones", &m_drones},
+        {"ZSPs", &m_zsps},
+        {"leo-sats", &m_leoSats},
+        {"vehicles", &m_vehicles},
+        {"internet", &m_remoteNodes},
+    };
+    for (const auto& [key, container] : entities)
+    {
+        for (uint32_t i = 0; i < container->GetN(); ++i)
+        {
+            if (container->Get(i) == node)
+            {
+                return key + "[" + std::to_string(i) + "]";
+            }
+        }
+    }
+    return "epc";
+}
+
+void
+Scenario::InitializeTerrestrialGnbTrace()
+{
+    // Every node that hosts an NR gNB and is not a satellite: the terrestrial (or aerial)
+    // cells. A node with several gNB devices appears once, with all its cell IDs.
+    std::vector<Ptr<Node>> nodes;
+    for (const auto& [netId, containers] : m_nrGnbDevices)
+    {
+        for (const auto& container : containers)
+        {
+            for (uint32_t i = 0; i < container.GetN(); ++i)
+            {
+                Ptr<Node> node = container.Get(i)->GetNode();
+                bool isSatellite = false;
+                for (uint32_t s = 0; s < m_leoSats.GetN() && !isSatellite; ++s)
+                {
+                    isSatellite = m_leoSats.Get(s) == node;
+                }
+                if (!isSatellite && std::find(nodes.begin(), nodes.end(), node) == nodes.end())
+                {
+                    nodes.push_back(node);
+                }
+            }
+        }
+    }
+
+    if (nodes.empty())
+    {
+        return;
+    }
+
+    std::ostringstream path;
+    path << CONFIGURATOR->GetResultsPath() << "terrestrial-gnb-trace.csv";
+    m_terrestrialGnbTraceStream = Create<OutputStreamWrapper>(path.str(), std::ios::out);
+    *m_terrestrialGnbTraceStream->GetStream()
+        << "Time,Node,KeyIndex,CellIds,X,Y,Z,Latitude,Longitude,Altitude" << std::endl;
+
+    for (const auto& node : nodes)
+    {
+        auto mobility = node->GetObject<MobilityModel>();
+        NS_ABORT_MSG_IF(!mobility,
+                        "gNB node " << node->GetId() << " (" << GetEntityKeyIndex(node)
+                                    << ") has no mobility model");
+        // Static cells never fire CourseChange once the simulation runs, so every cell is
+        // logged once at t = 0; moving ones (e.g. drones) are then logged as they move.
+        Simulator::ScheduleNow(&Scenario::TerrestrialGnbCourseChange,
+                               this,
+                               Ptr<const MobilityModel>(mobility));
+        mobility->TraceConnectWithoutContext(
+            "CourseChange",
+            MakeCallback(&Scenario::TerrestrialGnbCourseChange, this));
+    }
+}
+
+void
+Scenario::TerrestrialGnbCourseChange(Ptr<const MobilityModel> model)
+{
+    if (!m_terrestrialGnbTraceStream)
+    {
+        return;
+    }
+
+    Ptr<const Node> node = model->GetObject<Node>();
+    std::string cellIds;
+    for (uint32_t d = 0; d < node->GetNDevices(); ++d)
+    {
+        if (auto gnb = DynamicCast<NrGnbNetDevice>(node->GetDevice(d)))
+        {
+            cellIds += (cellIds.empty() ? "" : " ") + std::to_string(gnb->GetCellId());
+        }
+    }
+
+    // Same layout as leo-sat-trace.csv: X, Y, Z are geocentric (ECEF) metres. Cells placed
+    // with a planar mobility model have no geographic position, so those columns stay empty
+    // and X, Y, Z are the model's own Cartesian coordinates.
+    auto& out = *m_terrestrialGnbTraceStream->GetStream();
+    out << Simulator::Now().GetSeconds() << "," << node->GetId() << "," << GetEntityKeyIndex(node)
+        << "," << cellIds << ",";
+    if (auto geo = DynamicCast<const GeocentricMobilityModel>(model))
+    {
+        auto pos = geo->GetPosition(PositionType::GEOCENTRIC);
+        auto lla = geo->GetPosition(PositionType::GEOGRAPHIC);
+        out << pos.x << "," << pos.y << "," << pos.z << "," << lla.x << "," << lla.y << "," << lla.z
+            << std::endl;
+    }
+    else
+    {
+        auto pos = model->GetPosition();
+        out << pos.x << "," << pos.y << "," << pos.z << ",,," << std::endl;
+    }
+}
+
+void
+Scenario::WriteGroundStations() const
+{
+    auto phyLayerConfs = CONFIGURATOR->GetPhyLayers();
+    std::ostringstream rows;
+    for (size_t netId = 0; netId < phyLayerConfs.size(); ++netId)
+    {
+        auto nrConf = DynamicCast<NrPhyLayerConfiguration>(phyLayerConfs[netId]);
+        // GetIslDelayModeConfig() returns by value: keep the copy alive while reading it.
+        const auto idmConfig = nrConf ? nrConf->GetIslDelayModeConfig() : std::nullopt;
+        if (!idmConfig)
+        {
+            continue;
+        }
+
+        const auto& groundStations = idmConfig->groundStations;
+        for (size_t gs = 0; gs < groundStations.size(); ++gs)
+        {
+            const auto [lat, lon] = groundStations[gs];
+            // The same conversion BuildIslGraph uses to measure the feeder links, so these
+            // coordinates are exactly the ones the routing sees.
+            Vector pos =
+                GeographicPositions::GeographicToCartesianCoordinates(lat,
+                                                                      lon,
+                                                                      0,
+                                                                      GeographicPositions::SPHERE);
+            rows << netId << "," << gs << "," << lat << "," << lon << ",0," << pos.x << "," << pos.y
+                 << "," << pos.z << "\n";
+        }
+    }
+
+    if (rows.tellp() == 0)
+    {
+        return;
+    }
+
+    std::ofstream file(CONFIGURATOR->GetResultsPath() + "ground-stations.csv");
+    file << "PhyLayer,GroundStation,Latitude,Longitude,Altitude,X,Y,Z\n" << rows.str();
 }
 
 void
