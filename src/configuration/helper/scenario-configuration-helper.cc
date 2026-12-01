@@ -35,6 +35,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iomanip> /* put_time */
 #include <iostream>
 #include <rapidyyjson/error/en.h>
@@ -113,25 +114,48 @@ ScenarioConfigurationHelper::GetCurrentDateTime() const
 const std::string
 ScenarioConfigurationHelper::GetResultsPath()
 {
-    NS_ASSERT_MSG(m_config.HasMember("resultsPath"),
-                  "Please define 'resultsPath' in configuration file.");
-    NS_ASSERT_MSG(m_config["resultsPath"].IsString(), "'resultsPath' must be a string.");
+    bool hasResultsPath = m_config.HasMember("resultsPath");
+    bool hasResultPath = m_config.HasMember("resultPath");
+
+    NS_ASSERT_MSG(hasResultsPath || hasResultPath,
+                  "Please define 'resultsPath' or 'resultPath' in configuration file.");
+    NS_ASSERT_MSG(
+        !(hasResultsPath && hasResultPath),
+        "Please define only one of 'resultsPath' or 'resultPath' in configuration file, not both.");
 
     std::stringstream path;
-    auto resPath = m_config["resultsPath"].GetString();
-    auto resPathLen = strlen(resPath);
-    if (resPathLen > 0 && resPath[0] == '/')
+    if (hasResultsPath)
     {
-        path << resPath;
+        NS_ASSERT_MSG(m_config["resultsPath"].IsString(), "'resultsPath' must be a string.");
+        auto resPath = m_config["resultsPath"].GetString();
+        auto resPathLen = strlen(resPath);
+        if (resPathLen > 0 && resPath[0] == '/')
+        {
+            path << resPath;
+        }
+        else
+        {
+            std::string resPathStr = std::string(resPath);
+            if (resPathLen > 1 && resPath[resPathLen - 1] == '/')
+            {
+                resPathStr.pop_back();
+            }
+            path << m_currentPath << "/" << resPathStr << "/" << GetName() << "-" << m_dateTime;
+        }
     }
     else
     {
-        std::string resPathStr = std::string(resPath);
-        if (resPathLen > 1 && resPath[resPathLen - 1] == '/')
+        NS_ASSERT_MSG(m_config["resultPath"].IsString(), "'resultPath' must be a string.");
+        auto resPath = m_config["resultPath"].GetString();
+        auto resPathLen = strlen(resPath);
+        if (resPathLen > 0 && resPath[0] == '/')
         {
-            resPathStr.pop_back();
+            path << resPath;
         }
-        path << m_currentPath << "/" << resPathStr << "/" << GetName() << "-" << m_dateTime;
+        else
+        {
+            path << m_currentPath << "/" << std::string(resPath);
+        }
     }
 
     SystemPath::MakeDirectories(path.str());
@@ -144,11 +168,29 @@ ScenarioConfigurationHelper::GetResultsPath()
 const bool
 ScenarioConfigurationHelper::GetLogOnFile() const
 {
-    // this is an optional parameter. Default to false if not specified.
+    // this is an optional parameter. Default to true if not specified: the files it
+    // gates (XML report, NR/LTE statistics, routing tables, scenario.log) are small
+    // and are what the analysis scripts read.
     if (m_config.HasMember("logOnFile"))
     {
         NS_ASSERT_MSG(m_config["logOnFile"].IsBool(), "'logOnFile' property must be boolean.");
         return m_config["logOnFile"].GetBool();
+    }
+    else
+    {
+        return true;
+    }
+}
+
+const bool
+ScenarioConfigurationHelper::GetPcapLog() const
+{
+    // this is an optional parameter. Default to false if not specified: per-packet
+    // captures are several GB per run and writing them dominates the runtime.
+    if (m_config.HasMember("pcapLog"))
+    {
+        NS_ASSERT_MSG(m_config["pcapLog"].IsBool(), "'pcapLog' property must be boolean.");
+        return m_config["pcapLog"].GetBool();
     }
     else
     {
@@ -340,6 +382,49 @@ ScenarioConfigurationHelper::GetDuration() const
     }
 
     return duration;
+}
+
+const std::string
+ScenarioConfigurationHelper::GetInternetBackboneDataRate() const
+{
+    if (m_config.HasMember("internetBackbone") &&
+        m_config["internetBackbone"].HasMember("dataRate"))
+    {
+        return m_config["internetBackbone"]["dataRate"].GetString();
+    }
+    return "100Gbps";
+}
+
+const std::string
+ScenarioConfigurationHelper::GetInternetBackboneDelay() const
+{
+    if (m_config.HasMember("internetBackbone") && m_config["internetBackbone"].HasMember("delay"))
+    {
+        return m_config["internetBackbone"]["delay"].GetString();
+    }
+    return "0ms";
+}
+
+const std::string
+ScenarioConfigurationHelper::GetInternetBackboneIpv4Base() const
+{
+    if (m_config.HasMember("internetBackbone") &&
+        m_config["internetBackbone"].HasMember("ipv4Base"))
+    {
+        return m_config["internetBackbone"]["ipv4Base"].GetString();
+    }
+    return "200.0.0.0";
+}
+
+const std::string
+ScenarioConfigurationHelper::GetInternetBackboneIpv4Mask() const
+{
+    if (m_config.HasMember("internetBackbone") &&
+        m_config["internetBackbone"].HasMember("ipv4Mask"))
+    {
+        return m_config["internetBackbone"]["ipv4Mask"].GetString();
+    }
+    return "255.0.0.0";
 }
 
 const double
@@ -537,7 +622,7 @@ ScenarioConfigurationHelper::GetDroneWaypoints(uint32_t i) const
                                   (*point)["position"][1].GetDouble(),
                                   (*point)["position"][2].GetDouble()});
 
-        waypoints.emplace_back(Waypoint(time, position));
+        waypoints.emplace_back(time, position);
 
         prevTime = time;
     }
@@ -825,6 +910,10 @@ ScenarioConfigurationHelper::InitializeConfiguration(int argc, char** argv)
     cmd.AddValue("name", "Name of the scenario", m_name);
     cmd.AddValue("config", "Configuration file path", configFilePath);
     cmd.AddValue("radioMaps", "Enables the generation of the Radio Maps", m_generateRadioMaps);
+    cmd.AddValue("closeAfterRadioMaps",
+                 "Closes the simulation after all radioMaps has been generated",
+                 m_closeAfterRadioMaps);
+    cmd.AddValue("realTime", "Do not buffer output on files, flush immediately", m_realTime);
     cmd.AddValue("expand", "Expand JSON configuration and exit", doExpand);
     cmd.AddValue("output",
                  "Output file path for expanded JSON (optional, default stdout)",
@@ -890,8 +979,15 @@ ScenarioConfigurationHelper::InitializeConfiguration(int argc, char** argv)
                 }
                 else if (hasConstellation)
                 {
+                    // Scenario-wide area of interest, if any: it anchors every generated
+                    // constellation unless the "!constellation" block overrides it.
+                    const rapidyyjson::Value* globalOrigin =
+                        m_config.HasMember("origin") ? &m_config["origin"] : nullptr;
                     std::vector<rapidyyjson::Value> expandedObjects =
-                        ConstellationExpander::ExpandConstellation(obj, scenarioPath, allocator);
+                        ConstellationExpander::ExpandConstellation(obj,
+                                                                   scenarioPath,
+                                                                   allocator,
+                                                                   globalOrigin);
                     for (auto& expandedObj : expandedObjects)
                     {
                         // Values are already on the allocator's pool, just move them in
@@ -933,6 +1029,31 @@ ScenarioConfigurationHelper::InitializeConfiguration(int argc, char** argv)
         }
         exit(0);
     }
+
+    // Save the unresolved JSON to the results directory
+    std::string configOutPath = GetResultsPath() + "config.json";
+    std::ifstream src(configFilePath, std::ios::binary);
+    std::ofstream dst(configOutPath, std::ios::binary);
+    dst << src.rdbuf();
+    src.close();
+    dst.close();
+
+    // Extract and save custom-time-labels if present
+    if (m_config.HasMember("custom-time-labels") && m_config["custom-time-labels"].IsArray())
+    {
+        std::string labelsOutPath = GetResultsPath() + "custom-time-labels.csv";
+        std::ofstream labelsFS(labelsOutPath);
+        labelsFS << "Time,Label\n";
+        for (auto& labelObj : m_config["custom-time-labels"].GetArray())
+        {
+            if (labelObj.HasMember("time") && labelObj.HasMember("label"))
+            {
+                labelsFS << labelObj["time"].GetDouble() << "," << labelObj["label"].GetString()
+                         << "\n";
+            }
+        }
+        labelsFS.close();
+    }
 }
 
 void
@@ -951,7 +1072,11 @@ ScenarioConfigurationHelper::InitializeLogging(const bool& onFile)
 
     if (onFile)
     {
-        m_out = std::ofstream(GetLoggingFilePath());
+        if (m_realTime)
+        {
+            m_out.rdbuf()->pubsetbuf(nullptr, 0);
+        }
+        m_out.open(GetLoggingFilePath());
         std::clog.rdbuf(m_out.rdbuf());
     }
 
@@ -1438,6 +1563,12 @@ ScenarioConfigurationHelper::GetGenerateRadioMaps() const
     return m_generateRadioMaps;
 }
 
+bool
+ScenarioConfigurationHelper::GetCloseAfterRadioMaps() const
+{
+    return m_closeAfterRadioMaps;
+}
+
 const std::vector<ScenarioConfigurationHelper::RadioMapConfig>
 ScenarioConfigurationHelper::GetRadioMaps() const
 {
@@ -1472,14 +1603,21 @@ ScenarioConfigurationHelper::GetRadioMaps() const
                 mapConfig.is3d = obj["is3d"].GetBool();
             }
 
-            // bwpId is optional for some types but let's keep it usually required or 0 default
             if (obj.HasMember("bwpId"))
             {
-                mapConfig.bwpId = obj["bwpId"].GetUint();
+                if (obj["bwpId"].IsString() && std::string(obj["bwpId"].GetString()) == "all")
+                {
+                    mapConfig.aggregateBwps = true;
+                    mapConfig.bwpId = std::nullopt;
+                }
+                else
+                {
+                    mapConfig.bwpId = obj["bwpId"].GetUint();
+                }
             }
             else
             {
-                mapConfig.bwpId = 0;
+                mapConfig.bwpId = std::nullopt;
             }
 
             if (obj.HasMember("coordinates"))
@@ -1497,8 +1635,130 @@ ScenarioConfigurationHelper::GetRadioMaps() const
                 NS_ASSERT_MSG(obj["parameters"].IsObject(), "'parameters' must be an object");
                 for (auto& member : obj["parameters"].GetObject())
                 {
-                    mapConfig.parameters.push_back(
-                        {member.name.GetString(), member.value.GetString()});
+                    mapConfig.parameters.emplace_back(member.name.GetString(),
+                                                      member.value.GetString());
+                }
+            }
+
+            if (obj.HasMember("txNodes"))
+            {
+                if (obj["txNodes"].IsString())
+                {
+                    std::string val = obj["txNodes"].GetString();
+                    RadioMapConfig::NodeSelection selection;
+                    if (val == "gNB" || val == "eNB")
+                    {
+                        selection.key = "ALL_GNB";
+                        mapConfig.txNodes.push_back(selection);
+                    }
+                    else if (val == "UE")
+                    {
+                        selection.key = "ALL_UE";
+                        mapConfig.txNodes.push_back(selection);
+                    }
+                    else
+                    {
+                        NS_FATAL_ERROR("Unknown txNodes string value: " << val);
+                    }
+                }
+                else
+                {
+                    NS_ASSERT_MSG(obj["txNodes"].IsArray(),
+                                  "'txNodes' must be an array of objects or a string");
+                    for (auto& node : obj["txNodes"].GetArray())
+                    {
+                        if (node.IsString())
+                        {
+                            std::string val = node.GetString();
+                            RadioMapConfig::NodeSelection selection;
+                            if (val == "gNB")
+                                selection.key = "ALL_GNB";
+                            else if (val == "UE")
+                                selection.key = "ALL_UE";
+                            else if (val == "firstGNB")
+                                selection.key = "FIRST_GNB";
+                            else
+                                NS_FATAL_ERROR("Unknown txNodes string value: " << val);
+                            mapConfig.txNodes.push_back(selection);
+                        }
+                        else
+                        {
+                            NS_ASSERT_MSG(node.IsObject(),
+                                          "'txNodes' elements must be objects or strings");
+                            NS_ASSERT_MSG(node.HasMember("key"),
+                                          "'txNodes' element must have 'key'");
+                            NS_ASSERT_MSG(node["key"].IsString(), "'key' must be a string");
+
+                            RadioMapConfig::NodeSelection selection;
+                            selection.key = node["key"].GetString();
+
+                            if (node.HasMember("index"))
+                            {
+                                NS_ASSERT_MSG(node["index"].IsInt(), "'index' must be an integer");
+                                selection.index = node["index"].GetInt();
+                                NS_ASSERT_MSG(selection.index >= 0, "'index' must be non-negative");
+                            }
+
+                            if (node.HasMember("deviceIndex"))
+                            {
+                                NS_ASSERT_MSG(node["deviceIndex"].IsInt(),
+                                              "'deviceIndex' must be an integer");
+                                selection.deviceIndex = node["deviceIndex"].GetInt();
+                            }
+
+                            mapConfig.txNodes.push_back(selection);
+                        }
+                    }
+                }
+            }
+
+            if (obj.HasMember("rxNode"))
+            {
+                if (obj["rxNode"].IsString())
+                {
+                    std::string val = obj["rxNode"].GetString();
+                    RadioMapConfig::NodeSelection selection;
+                    if (val == "firstGNB")
+                    {
+                        selection.key = "FIRST_GNB";
+                        mapConfig.rxNode = selection;
+                    }
+                    else if (val == "firstUE")
+                    {
+                        selection.key = "FIRST_UE";
+                        mapConfig.rxNode = selection;
+                    }
+                    else
+                    {
+                        NS_FATAL_ERROR("Unknown rxNode string value: " << val);
+                    }
+                }
+                else
+                {
+                    auto& node = obj["rxNode"];
+                    NS_ASSERT_MSG(node.IsObject(),
+                                  "'rxNode' element must be an object or a string");
+                    NS_ASSERT_MSG(node.HasMember("key"), "'rxNode' element must have 'key'");
+                    NS_ASSERT_MSG(node["key"].IsString(), "'key' must be a string");
+
+                    RadioMapConfig::NodeSelection selection;
+                    selection.key = node["key"].GetString();
+
+                    if (node.HasMember("index"))
+                    {
+                        NS_ASSERT_MSG(node["index"].IsInt(), "'index' must be an integer");
+                        selection.index = node["index"].GetInt();
+                        NS_ASSERT_MSG(selection.index >= 0, "'index' must be non-negative");
+                    }
+
+                    if (node.HasMember("deviceIndex"))
+                    {
+                        NS_ASSERT_MSG(node["deviceIndex"].IsInt(),
+                                      "'deviceIndex' must be an integer");
+                        selection.deviceIndex = node["deviceIndex"].GetInt();
+                    }
+
+                    mapConfig.rxNode = selection;
                 }
             }
             maps.push_back(mapConfig);
@@ -1506,6 +1766,70 @@ ScenarioConfigurationHelper::GetRadioMaps() const
     }
 
     return maps;
+}
+
+const std::vector<ScenarioConfigurationHelper::SchedulingEventConfig>
+ScenarioConfigurationHelper::GetSchedulingEvents() const
+{
+    std::vector<SchedulingEventConfig> events;
+
+    if (m_config.HasMember("scheduling"))
+    {
+        NS_ASSERT_MSG(m_config["scheduling"].IsArray(),
+                      "Check 'scheduling': should be an array of objects.");
+
+        for (auto& obj : m_config["scheduling"].GetArray())
+        {
+            SchedulingEventConfig eventConfig;
+
+            NS_ASSERT_MSG(obj.HasMember("time"), "Scheduling event must have 'time'");
+            eventConfig.time = obj["time"].GetDouble();
+
+            eventConfig.type = "event"; // default
+            if (obj.HasMember("type"))
+            {
+                eventConfig.type = obj["type"].GetString();
+            }
+
+            NS_ASSERT_MSG(obj.HasMember("action"), "Scheduling event must have 'action'");
+            eventConfig.action = obj["action"].GetString();
+
+            if (obj.HasMember("params"))
+            {
+                auto& params = obj["params"];
+                if (params.HasMember("ue"))
+                {
+                    auto& ue = params["ue"];
+                    eventConfig.params.ue.key = ue["key"].GetString();
+                    eventConfig.params.ue.index = ue["index"].GetUint();
+                }
+                if (params.HasMember("cellId"))
+                {
+                    auto& cellIdObj = params["cellId"];
+                    if (cellIdObj.IsUint() || cellIdObj.IsInt())
+                    {
+                        eventConfig.params.cellId.isDirectId = true;
+                        eventConfig.params.cellId.cellId = cellIdObj.GetUint();
+                    }
+                    else if (cellIdObj.IsObject())
+                    {
+                        eventConfig.params.cellId.isDirectId = false;
+                        eventConfig.params.cellId.key = cellIdObj["key"].GetString();
+                        eventConfig.params.cellId.index = cellIdObj["index"].GetUint();
+                        if (cellIdObj.HasMember("deviceIndex"))
+                        {
+                            eventConfig.params.cellId.hasDeviceIndex = true;
+                            eventConfig.params.cellId.deviceIndex =
+                                cellIdObj["deviceIndex"].GetUint();
+                        }
+                    }
+                }
+            }
+            events.push_back(eventConfig);
+        }
+    }
+
+    return events;
 }
 
 const std::string

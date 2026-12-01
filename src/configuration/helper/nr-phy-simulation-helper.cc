@@ -55,6 +55,16 @@ class NrPhySimulationHelperPriv
     }
 };
 
+NS_OBJECT_ENSURE_REGISTERED(NrPhySimulationHelper);
+
+TypeId
+NrPhySimulationHelper::GetTypeId()
+{
+    static TypeId tid =
+        TypeId("ns3::NrPhySimulationHelper").SetParent<Object>().SetGroupName("IoD_Sim");
+    return tid;
+}
+
 NrPhySimulationHelper::NrPhySimulationHelper(const size_t stackId)
     : m_nr{CreateObject<NrHelper>()}
 {
@@ -63,14 +73,15 @@ NrPhySimulationHelper::NrPhySimulationHelper(const size_t stackId)
 
 void
 NrPhySimulationHelper::SetEpcHelper(TypeId epc,
-                                    std::vector<ModelConfiguration::Attribute> attributes)
+                                    std::vector<ModelConfiguration::Attribute> attributes,
+                                    bool enablePcap)
 {
     ObjectFactory factory;
     factory.SetTypeId(epc);
-    factory.Set("S1uLinkEnablePcap", BooleanValue(CONFIGURATOR->GetLogOnFile()));
+    factory.Set("S1uLinkEnablePcap", BooleanValue(enablePcap));
     factory.Set("S1uLinkPcapPrefix",
                 StringValue(NrPhySimulationHelperPriv::GetS1uLinkPcapPrefix(m_stackId)));
-    factory.Set("X2LinkEnablePcap", BooleanValue(CONFIGURATOR->GetLogOnFile()));
+    factory.Set("X2LinkEnablePcap", BooleanValue(enablePcap));
     factory.Set("X2LinkPcapPrefix",
                 StringValue(NrPhySimulationHelperPriv::GetX2LinkPcapPrefix(m_stackId)));
     m_nr_epc = factory.Create<NrEpcHelper>();
@@ -179,35 +190,39 @@ NrPhySimulationHelper::SetBeamformingMethod(const TypeId& beamformingMethod)
     SetBeamformingMethod(beamformingMethod, {});
 }
 
-OperationBandInfo
-NrPhySimulationHelper::CreateOperationBand(
-    const std::vector<CcBwpCreator::SimpleOperationBandConf>& bandConf,
+void
+NrPhySimulationHelper::CreateChannel(
+    const std::vector<ChannelOperationBandConf>& freqBands,
     const std::string& bandScenario,
     const std::string& bandCondition,
     const std::string& bandModel,
-    bool contiguousCc,
     std::vector<ModelConfiguration::Attribute> channelAttributes,
     std::vector<ModelConfiguration::Attribute> pathlossAttributes,
     std::vector<ModelConfiguration::Attribute> phasedSpectrumAttributes,
     uint8_t channelConfigFlags)
 {
     CcBwpCreator ccBwpCreator;
-    OperationBandInfo res;
+    std::vector<OperationBandInfo> opBands;
     auto nrChannel = CreateObject<NrChannelHelper>();
     nrChannel->ConfigureFactories(bandScenario, bandCondition, bandModel);
-    if (contiguousCc)
+
+    for (const auto& fb : freqBands)
     {
-        NS_ASSERT_MSG(bandConf.size() == 1,
-                      "When using contiguous CC, only one band configuration must be provided");
-        res = ccBwpCreator.CreateOperationBandContiguousCc(bandConf[0]);
+        if (fb.contiguous)
+        {
+            NS_ASSERT_MSG(fb.carrierConfs.size() == 1,
+                          "When using contiguous CC, one carrier configuration must be provided");
+            opBands.push_back(ccBwpCreator.CreateOperationBandContiguousCc(fb.carrierConfs[0]));
+        }
+        else
+        {
+            NS_ASSERT_MSG(fb.carrierConfs.size() > 0,
+                          "When using non-contiguous CC, at least one carrier configuration must "
+                          "be provided");
+            opBands.push_back(ccBwpCreator.CreateOperationBandNonContiguousCc(fb.carrierConfs));
+        }
     }
-    else
-    {
-        NS_ASSERT_MSG(
-            bandConf.size() > 0,
-            "When using non-contiguous CC, at least one band configuration must be provided");
-        res = ccBwpCreator.CreateOperationBandNonContiguousCc(bandConf);
-    }
+
     for (const auto& attr : channelAttributes)
     {
         nrChannel->SetChannelConditionModelAttribute(attr.name, *attr.value);
@@ -221,21 +236,62 @@ NrPhySimulationHelper::CreateOperationBand(
         nrChannel->SetPhasedArraySpectrumPropagationLossModelAttribute(attr.name, *attr.value);
     }
 
-    nrChannel->AssignChannelsToBands({res}, channelConfigFlags);
-    m_bands.push_back(std::move(res));
-    return res;
+    std::vector<std::reference_wrapper<OperationBandInfo>> refBands;
+    refBands.reserve(opBands.size());
+    for (auto& band : opBands)
+    {
+        refBands.emplace_back(band);
+    }
+
+    nrChannel->AssignChannelsToBands(refBands, channelConfigFlags);
+    m_channelsBands.push_back(std::move(opBands));
 }
 
 BandwidthPartInfoPtrVector
-NrPhySimulationHelper::GetAllBwps() const
+NrPhySimulationHelper::GetBwps(uint32_t channelId,
+                               const std::vector<ChannelBandFilter>& bandFilters) const
 {
-    std::vector<std::reference_wrapper<OperationBandInfo>> refs;
-    refs.reserve(m_bands.size());
-    for (const auto& band : m_bands)
+    NS_ASSERT_MSG(channelId < m_channelsBands.size(), "Channel ID out of range");
+
+    BandwidthPartInfoPtrVector result;
+    const auto& channel = m_channelsBands[channelId];
+
+    for (const auto& band : channel)
     {
-        refs.push_back(std::ref(const_cast<OperationBandInfo&>(band)));
+        for (const auto& cc : band.m_cc)
+        {
+            for (const auto& bwp : cc->m_bwp)
+            {
+                bool match = false;
+                if (bandFilters.empty())
+                {
+                    match = true;
+                }
+                else
+                {
+                    for (const auto& filter : bandFilters)
+                    {
+                        bool ccMatch =
+                            !filter.ccId.has_value() || filter.ccId.value() == cc->m_ccId;
+                        bool bwpMatch =
+                            !filter.bwpId.has_value() || filter.bwpId.value() == bwp->m_bwpId;
+                        if (ccMatch && bwpMatch)
+                        {
+                            match = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (match)
+                {
+                    result.push_back(std::ref(const_cast<BandwidthPartInfoPtr&>(bwp)));
+                }
+            }
+        }
     }
-    return CcBwpCreator::GetAllBwps(refs);
+
+    return result;
 }
 
 void
@@ -329,21 +385,9 @@ NrPhySimulationHelper::InstallGnbDevices(NodeContainer& gnbNode, BandwidthPartIn
 }
 
 NetDeviceContainer
-NrPhySimulationHelper::InstallGnbDevices(NodeContainer& gnbNode)
-{
-    return InstallGnbDevices(gnbNode, GetAllBwps());
-}
-
-NetDeviceContainer
 NrPhySimulationHelper::InstallUeDevices(NodeContainer& ueNodes, BandwidthPartInfoPtrVector allBwps)
 {
     return m_nr->InstallUeDevice(ueNodes, allBwps);
-}
-
-NetDeviceContainer
-NrPhySimulationHelper::InstallUeDevices(NodeContainer& ueNodes)
-{
-    return InstallUeDevices(ueNodes, GetAllBwps());
 }
 
 std::pair<NetDeviceContainer, NetDeviceContainer>
@@ -352,12 +396,6 @@ NrPhySimulationHelper::InstallDevices(NodeContainer& gnbNode,
                                       BandwidthPartInfoPtrVector allBwps)
 {
     return std::make_pair(InstallGnbDevices(gnbNode, allBwps), InstallUeDevices(ueNodes, allBwps));
-}
-
-std::pair<NetDeviceContainer, NetDeviceContainer>
-NrPhySimulationHelper::InstallDevices(NodeContainer& gnbNode, NodeContainer& ueNodes)
-{
-    return InstallDevices(gnbNode, ueNodes, GetAllBwps());
 }
 
 void

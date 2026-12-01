@@ -26,6 +26,7 @@ namespace ns3
 class Node;
 class NetDevice;
 class SpectrumChannel;
+class SpectrumConverter;
 class MobilityModel;
 class MobilityHelper;
 class ChannelConditionModel;
@@ -288,11 +289,31 @@ class NrRadioGeoEnvironmentMapHelper : public Object
                    bool isDl = true);
 
     /**
+     * @brief Calculate the SNR for a specific UE and gNB at the current time without interference.
+     * @param ueDevice The UE device
+     * @param gnbDevice The gNB device
+     * @param bwpId The Bandwidth Part ID
+     * @param isDl True for Downlink (gNB->UE), False for Uplink (UE->gNB)
+     * @return The SNR in dB
+     */
+    double GetSnr(Ptr<NetDevice> ueDevice,
+                  Ptr<NetDevice> gnbDevice,
+                  uint8_t bwpId = 0,
+                  bool isDl = true);
+
+    /**
      * @brief Configure the list of interfering devices for GetSinr.
      * @param interferers The container of interfering devices
      * @param bwpId The Bandwidth Part ID
      */
     void SetInterferers(const NetDeviceContainer& interferers, uint8_t bwpId = 0);
+
+    /**
+     * @brief Configures the object factories with the parameters set in the
+     * user scenario script.
+     * @return Configured ObjectFactory instance
+     */
+    static ObjectFactory ConfigureObjectFactory(const Ptr<Object>& object);
 
   private:
     /**
@@ -317,7 +338,7 @@ class NrRadioGeoEnvironmentMapHelper : public Object
         Ptr<Node> node;
         Ptr<SimpleNetDevice> dev;
         Ptr<GeocentricMobilityModel> mob;
-        Ptr<UniformPlanarArray> antenna;
+        Ptr<PhasedArrayModel> antenna;
         double txPower{0};
         double bandwidth{0};
         double frequency{0};
@@ -500,13 +521,6 @@ class NrRadioGeoEnvironmentMapHelper : public Object
     void ConfigurePropagationModelsFactories(const Ptr<const NrPhy>& rtdPhy);
 
     /**
-     * @brief Configures the object factories with the parameters set in the
-     * user scenario script.
-     * @return Configured ObjectFactory instance
-     */
-    ObjectFactory ConfigureObjectFactory(const Ptr<Object>& object) const;
-
-    /**
      * @brief This method creates the temporal Propagation Models
      * @return The struct with the temporal propagation models (created for each
      * rem point)
@@ -564,7 +578,7 @@ class NrRadioGeoEnvironmentMapHelper : public Object
      */
     void ConfigureDirectPathBfv(RemDevice& device,
                                 const RemDevice& otherDevice,
-                                const Ptr<const UniformPlanarArray>& antenna);
+                                const Ptr<const PhasedArrayModel>& antenna);
 
     std::list<RemDevice> m_remDev; ///< List of REM Transmitting Devices (RTDs).
     std::list<RemPoint> m_rem;     ///< List of REM points.
@@ -588,8 +602,9 @@ class NrRadioGeoEnvironmentMapHelper : public Object
     uint16_t m_numOfIterationsToAverage{1};
     Time m_installationDelay{Seconds(0)};
     bool m_logGeocentricRem{false};
+    bool m_stopWhenDone{true};
 
-public:
+  public:
     /**
      * @brief Sets the attribute LogGeocentricRem
      * @param logGeocentricRem boolean value
@@ -602,14 +617,25 @@ public:
      */
     bool GetLogGeocentricRem() const;
 
-private:
+    /**
+     * @brief Sets the attribute StopWhenDone
+     * @param stop boolean value
+     */
+    void SetStopWhenDone(bool stop);
 
+    /**
+     * @brief Gets the attribute StopWhenDone
+     * @return boolean value
+     */
+    bool GetStopWhenDone() const;
+
+  private:
     RemDevice m_rrd;
 
     Ptr<NrPhy> m_rrdPhy; ///< Pointer to the phy of the RRD
     std::map<const Ptr<NetDevice>, Ptr<NrPhy>>
         m_rtdDeviceToPhy; ///< Map for storing the phy of each RTD device
-    std::map<const Ptr<NetDevice>, Ptr<UniformPlanarArray>> m_deviceToAntenna;
+    std::map<const Ptr<NetDevice>, Ptr<PhasedArrayModel>> m_deviceToAntenna;
 
     Ptr<PropagationLossModel> m_propagationLossModel;
     Ptr<PhasedArraySpectrumPropagationLossModel> m_phasedArraySpectrumLossModel;
@@ -617,6 +643,9 @@ private:
     ObjectFactory m_matrixBasedChannelModelFactory;
 
     Ptr<SpectrumValue> m_noisePsd; // noise figure PSD that will be used for calculations
+
+    mutable std::map<std::pair<uint32_t, uint32_t>, Ptr<SpectrumConverter>>
+        m_spectrumConverterCache;
 
     std::string m_simTag; ///< The `SimTag` attribute.
 

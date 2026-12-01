@@ -13,7 +13,7 @@ RUN apt-get update \
     sudo
 
 # Use remote version of the simulator
-RUN git clone -b v4.1.0 https://github.com/telematics-lab/IoD_Sim.git
+RUN git clone -b v4.2.0 https://github.com/telematics-lab/IoD_Sim.git
 
 WORKDIR /IoD_Sim
 RUN ./tools/install-dependencies.sh

@@ -18,6 +18,7 @@
 #include "phy-layer-configuration-helper.h"
 
 #include "model-configuration-helper.h"
+#include "scenario-configuration-helper.h"
 
 #include <ns3/assert.h>
 #include <ns3/beamforming-helper-base.h>
@@ -83,16 +84,17 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
         const auto propagationLossModel =
             ModelConfigurationHelper::Get(jsonPhyLayer["channel"]["propagationLossModel"]);
 
-        return Create<WifiPhyLayerConfiguration>(phyType,
-                                                 jsonPhyLayer["standard"].GetString(),
-                                                 phyAttributes,
-                                                 propagationDelayModel,
-                                                 propagationLossModel);
+        return CreateObject<WifiPhyLayerConfiguration>(phyType,
+                                                       jsonPhyLayer["standard"].GetString(),
+                                                       phyAttributes,
+                                                       propagationDelayModel,
+                                                       propagationLossModel);
     }
     if (phyType == "none")
     {
-        return Create<NonePhyLayerConfiguration>(phyType,
-                                                 std::vector<ModelConfiguration::Attribute>());
+        return CreateObject<NonePhyLayerConfiguration>(
+            phyType,
+            std::vector<ModelConfiguration::Attribute>());
     }
     else if (phyType == "lte")
     {
@@ -118,10 +120,10 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
             ModelConfigurationHelper::GetOptional(jsonPhyLayer["channel"].GetObject(),
                                                   "propagationLossModel");
 
-        phyConfig = Create<LtePhyLayerConfiguration>(phyType,
-                                                     phyAttributes,
-                                                     propagationLossModel,
-                                                     spectrumModel);
+        phyConfig = CreateObject<LtePhyLayerConfiguration>(phyType,
+                                                           phyAttributes,
+                                                           propagationLossModel,
+                                                           spectrumModel);
     }
     else if (phyType == "3GPP")
     {
@@ -154,11 +156,11 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
             ModelConfigurationHelper::Get(jsonPhyLayer["channel"]["conditionModel"]);
         const auto environment = jsonPhyLayer["environment"].GetString();
 
-        phyConfig = Create<ThreeGppPhyLayerConfiguration>(phyType,
-                                                          phyAttributes,
-                                                          propagationLossModel,
-                                                          conditionModel,
-                                                          environment);
+        phyConfig = CreateObject<ThreeGppPhyLayerConfiguration>(phyType,
+                                                                phyAttributes,
+                                                                propagationLossModel,
+                                                                conditionModel,
+                                                                environment);
     }
     else if (phyType == "nr")
     {
@@ -166,8 +168,8 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
 
         if (!jsonPhyLayer.HasMember("attributes"))
         {
-            nrConfig =
-                Create<NrPhyLayerConfiguration>(phyType, ModelConfiguration::AttributeVector());
+            nrConfig = CreateObject<NrPhyLayerConfiguration>(phyType,
+                                                             ModelConfiguration::AttributeVector());
         }
         else
         {
@@ -176,7 +178,7 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
             const auto phyAttributes =
                 ModelConfigurationHelper::GetAttributes(TypeId::LookupByName("ns3::NrHelper"),
                                                         jsonPhyLayer["attributes"].GetArray());
-            nrConfig = Create<NrPhyLayerConfiguration>(phyType, phyAttributes);
+            nrConfig = CreateObject<NrPhyLayerConfiguration>(phyType, phyAttributes);
         }
 
         if (jsonPhyLayer.HasMember("attachMethod"))
@@ -184,13 +186,32 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
             NS_ASSERT_MSG(jsonPhyLayer["attachMethod"].IsString(),
                           "NR PHY Layer 'attachMethod' must be a string.");
             std::string attachMethod = jsonPhyLayer["attachMethod"].GetString();
-            if (attachMethod != "closest" && attachMethod != "max-rsrp" && attachMethod != "none")
+            if (attachMethod != "closest" && attachMethod != "max-rsrp" && attachMethod != "none" && attachMethod != "sinr-distance-dynamic")
             {
                 NS_FATAL_ERROR("Invalid attachMethod: "
-                               << attachMethod << ". Valid values are: closest, max-rsrp, none");
+                               << attachMethod << ". Valid values are: closest, max-rsrp, sinr-distance-dynamic, none");
             }
             nrConfig->SetAttachMethod(attachMethod);
         }
+
+        if (jsonPhyLayer.HasMember("fullMeshX2Links"))
+        {
+            NS_ASSERT_MSG(jsonPhyLayer["fullMeshX2Links"].IsBool(),
+                          "NR PHY Layer 'fullMeshX2Links' must be a boolean.");
+            nrConfig->SetFullMeshX2Links(jsonPhyLayer["fullMeshX2Links"].GetBool());
+        }
+
+        // Deliberately NOT defaulted from the global 'pcapLog' switch. The NR EPC
+        // captures open one file per S1-U and X2 link, and on a fullMeshX2Links
+        // topology that is hundreds of simultaneously open files: enabling them
+        // wholesale aborts the run. They stay an explicit, per-layer opt-in.
+        if (jsonPhyLayer.HasMember("enablePcap"))
+        {
+            NS_ASSERT_MSG(jsonPhyLayer["enablePcap"].IsBool(),
+                          "NR PHY Layer 'enablePcap' must be a boolean.");
+            nrConfig->SetEnablePcap(jsonPhyLayer["enablePcap"].GetBool());
+        }
+
         // Parse beamforming configuration
         if (jsonPhyLayer.HasMember("beamforming") && jsonPhyLayer["beamforming"].IsObject())
         {
@@ -445,38 +466,53 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
             }
         }
 
-        // Parse UE antenna configuration
-        if (jsonPhyLayer.HasMember("ueAntenna") && jsonPhyLayer["ueAntenna"].IsObject())
-        {
-            const auto& ueAntenna = jsonPhyLayer["ueAntenna"];
-            std::string antennaType = "ns3::IsotropicAntennaModel";
-            if (ueAntenna.HasMember("type") && ueAntenna["type"].IsString())
+        auto parseAntennaConfig =
+            [](const rapidyyjson::Value& antennaJson) -> NrAntennaConfiguration {
+            NrAntennaConfiguration conf;
+            if (antennaJson.HasMember("bwpId") && antennaJson["bwpId"].IsUint())
             {
-                antennaType = ueAntenna["type"].GetString();
+                conf.bwpId = antennaJson["bwpId"].GetUint();
             }
 
-            std::vector<ModelConfiguration::Attribute> antennaProps;
-            std::vector<ModelConfiguration::Attribute> arrayProps;
-
-            if (ueAntenna.HasMember("properties") && ueAntenna["properties"].IsArray())
+            if (antennaJson.HasMember("type") && antennaJson["type"].IsString())
             {
-                antennaProps =
-                    ModelConfigurationHelper::GetAttributes(TypeId::LookupByName(antennaType),
-                                                            ueAntenna["properties"].GetArray());
+                conf.type = antennaJson["type"].GetString();
             }
 
-            if (ueAntenna.HasMember("arrayProperties") && ueAntenna["arrayProperties"].IsArray())
+            if (antennaJson.HasMember("properties") && antennaJson["properties"].IsArray())
             {
-                arrayProps = ModelConfigurationHelper::GetAttributes(
+                conf.properties =
+                    ModelConfigurationHelper::GetAttributes(TypeId::LookupByName(conf.type),
+                                                            antennaJson["properties"].GetArray());
+            }
+
+            if (antennaJson.HasMember("arrayProperties") &&
+                antennaJson["arrayProperties"].IsArray())
+            {
+                conf.arrayProperties = ModelConfigurationHelper::GetAttributes(
                     TypeId::LookupByName("ns3::UniformPlanarArray"),
-                    ueAntenna["arrayProperties"].GetArray());
+                    antennaJson["arrayProperties"].GetArray());
             }
 
-            nrConfig->SetUeAntenna(NrAntennaConfiguration{
-                .type = antennaType,
-                .properties = antennaProps,
-                .arrayProperties = arrayProps,
-            });
+            return conf;
+        };
+
+        // Parse UE antenna configuration
+        if (jsonPhyLayer.HasMember("ueAntenna"))
+        {
+            std::vector<NrAntennaConfiguration> ueAntennas;
+            if (jsonPhyLayer["ueAntenna"].IsArray())
+            {
+                for (auto& antJson : jsonPhyLayer["ueAntenna"].GetArray())
+                {
+                    ueAntennas.push_back(parseAntennaConfig(antJson));
+                }
+            }
+            else if (jsonPhyLayer["ueAntenna"].IsObject())
+            {
+                ueAntennas.push_back(parseAntennaConfig(jsonPhyLayer["ueAntenna"]));
+            }
+            nrConfig->SetUeAntenna(ueAntennas);
         }
 
         if (jsonPhyLayer.HasMember("uePhyAttributes") && jsonPhyLayer["uePhyAttributes"].IsArray())
@@ -488,37 +524,21 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
         }
 
         // Parse gNB antenna configuration
-        if (jsonPhyLayer.HasMember("gnbAntenna") && jsonPhyLayer["gnbAntenna"].IsObject())
+        if (jsonPhyLayer.HasMember("gnbAntenna"))
         {
-            const auto& gnbAntenna = jsonPhyLayer["gnbAntenna"];
-            std::string antennaType = "ns3::IsotropicAntennaModel";
-            if (gnbAntenna.HasMember("type") && gnbAntenna["type"].IsString())
+            std::vector<NrAntennaConfiguration> gnbAntennas;
+            if (jsonPhyLayer["gnbAntenna"].IsArray())
             {
-                antennaType = gnbAntenna["type"].GetString();
+                for (auto& antJson : jsonPhyLayer["gnbAntenna"].GetArray())
+                {
+                    gnbAntennas.push_back(parseAntennaConfig(antJson));
+                }
             }
-
-            std::vector<ModelConfiguration::Attribute> antennaProps;
-            std::vector<ModelConfiguration::Attribute> arrayProps;
-
-            if (gnbAntenna.HasMember("properties") && gnbAntenna["properties"].IsArray())
+            else if (jsonPhyLayer["gnbAntenna"].IsObject())
             {
-                antennaProps =
-                    ModelConfigurationHelper::GetAttributes(TypeId::LookupByName(antennaType),
-                                                            gnbAntenna["properties"].GetArray());
+                gnbAntennas.push_back(parseAntennaConfig(jsonPhyLayer["gnbAntenna"]));
             }
-
-            if (gnbAntenna.HasMember("arrayProperties") && gnbAntenna["arrayProperties"].IsArray())
-            {
-                arrayProps = ModelConfigurationHelper::GetAttributes(
-                    TypeId::LookupByName("ns3::UniformPlanarArray"),
-                    gnbAntenna["arrayProperties"].GetArray());
-            }
-
-            nrConfig->SetGnbAntenna(NrAntennaConfiguration{
-                .type = antennaType,
-                .properties = antennaProps,
-                .arrayProperties = arrayProps,
-            });
+            nrConfig->SetGnbAntenna(gnbAntennas);
         }
 
         if (jsonPhyLayer.HasMember("gnbPhyAttributes") &&
@@ -530,40 +550,36 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
             nrConfig->SetGnbPhyAttributes(gnbPhyAttributes);
         }
 
-        if (jsonPhyLayer.HasMember("bands") && jsonPhyLayer["bands"].IsArray())
+        if (jsonPhyLayer.HasMember("channels") && jsonPhyLayer["channels"].IsArray())
         {
-            if (!jsonPhyLayer.HasMember("bands") || !jsonPhyLayer["bands"].IsArray() ||
-                jsonPhyLayer["bands"].GetArray().Size() == 0)
+            if (!jsonPhyLayer.HasMember("channels") || !jsonPhyLayer["channels"].IsArray() ||
+                jsonPhyLayer["channels"].GetArray().Size() == 0)
             {
-                NS_FATAL_ERROR(
-                    "NR PHY Layer definition must have at least one band in 'bands' property.");
+                NS_FATAL_ERROR("NR PHY Layer definition must have at least one channel in "
+                               "'channels' property.");
             }
-            const auto bands = jsonPhyLayer["bands"].GetArray();
-            for (rapidyyjson::SizeType i = 0; i < bands.Size(); ++i)
+            const auto channels = jsonPhyLayer["channels"].GetArray();
+            for (rapidyyjson::SizeType i = 0; i < channels.Size(); ++i)
             {
-                const auto& band = bands[i];
-                NS_ASSERT_MSG(band.IsObject(), "NR band must be an object.");
+                const auto& channel = channels[i];
+                NS_ASSERT_MSG(channel.IsObject(), "NR channel must be an object.");
 
                 NrBandConfiguration bandConfig;
-                bandConfig.contiguousCc =
-                    band.HasMember("contiguousCc") && band["contiguousCc"].IsBool()
-                        ? band["contiguousCc"].GetBool()
-                        : true;
                 bandConfig.channel.scenario =
-                    band.HasMember("scenario") && band["scenario"].IsString()
-                        ? band["scenario"].GetString()
+                    channel.HasMember("scenario") && channel["scenario"].IsString()
+                        ? channel["scenario"].GetString()
                         : "UMi-StreetCanyon";
                 bandConfig.channel.conditionModel =
-                    band.HasMember("conditionModel") && band["conditionModel"].IsString()
-                        ? band["conditionModel"].GetString()
+                    channel.HasMember("conditionModel") && channel["conditionModel"].IsString()
+                        ? channel["conditionModel"].GetString()
                         : "Default";
                 bandConfig.channel.propagationModel =
-                    band.HasMember("propagationModel") && band["propagationModel"].IsString()
-                        ? band["propagationModel"].GetString()
+                    channel.HasMember("propagationModel") && channel["propagationModel"].IsString()
+                        ? channel["propagationModel"].GetString()
                         : "ThreeGpp";
                 bandConfig.channel.configFlags =
-                    band.HasMember("configFlags") && band["configFlags"].IsUint()
-                        ? static_cast<uint8_t>(band["configFlags"].GetUint())
+                    channel.HasMember("configFlags") && channel["configFlags"].IsUint()
+                        ? static_cast<uint8_t>(channel["configFlags"].GetUint())
                         : (NrChannelHelper::INIT_PROPAGATION | NrChannelHelper::INIT_FADING);
 
                 // We should know what is the typeid of the channel and pathloss model to set
@@ -594,59 +610,93 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
                 auto phasedSpectrumTypeId = nrChannelQ->m_spectrumModel.GetTypeId();
                 auto channelConditionTypeId = nrChannelQ->m_channelConditionModel.GetTypeId();
 
-                if (band.HasMember("channelConditionAttributes") &&
-                    band["channelConditionAttributes"].IsArray())
+                if (channel.HasMember("channelConditionAttributes") &&
+                    channel["channelConditionAttributes"].IsArray())
                 {
                     const auto channelConditionAttributes = ModelConfigurationHelper::GetAttributes(
                         channelConditionTypeId,
-                        band["channelConditionAttributes"].GetArray());
+                        channel["channelConditionAttributes"].GetArray());
                     bandConfig.channelConditionAttributes = channelConditionAttributes;
                 }
 
-                if (band.HasMember("pathlossAttributes") && band["pathlossAttributes"].IsArray())
+                if (channel.HasMember("pathlossAttributes") &&
+                    channel["pathlossAttributes"].IsArray())
                 {
                     const auto pathlossAttributes = ModelConfigurationHelper::GetAttributes(
                         propagationLossTypeId,
-                        band["pathlossAttributes"].GetArray());
+                        channel["pathlossAttributes"].GetArray());
                     bandConfig.pathlossAttributes = pathlossAttributes;
                 }
 
-                if (band.HasMember("phasedSpectrumAttributes") &&
-                    band["phasedSpectrumAttributes"].IsArray())
+                if (channel.HasMember("phasedSpectrumAttributes") &&
+                    channel["phasedSpectrumAttributes"].IsArray())
                 {
                     const auto phasedSpectrumAttributes = ModelConfigurationHelper::GetAttributes(
                         phasedSpectrumTypeId,
-                        band["phasedSpectrumAttributes"].GetArray());
+                        channel["phasedSpectrumAttributes"].GetArray());
                     bandConfig.phasedSpectrumAttributes = phasedSpectrumAttributes;
                 }
 
-                for (rapidyyjson::SizeType j = 0; j < band["frequencyBands"].GetArray().Size(); ++j)
+                if (channel.HasMember("bands") && channel["bands"].IsArray())
                 {
-                    const auto& freqBand = band["frequencyBands"].GetArray()[j];
-                    NS_ASSERT_MSG(freqBand.IsObject(), "NR frequency band must be an object.");
+                    const auto freqBands = channel["bands"].GetArray();
+                    for (rapidyyjson::SizeType j = 0; j < freqBands.Size(); ++j)
+                    {
+                        const auto& fb = freqBands[j];
+                        NS_ASSERT_MSG(fb.IsObject(), "Band must be an object");
+                        NS_ASSERT_MSG(fb.HasMember("type") && fb["type"].IsString(),
+                                      "Band must have a type");
 
-                    NrFrequencyBand freqBandConfig;
-                    freqBandConfig.centralFrequency =
-                        freqBand.HasMember("centralFrequency") &&
-                                freqBand["centralFrequency"].IsNumber()
-                            ? freqBand["centralFrequency"].GetDouble()
-                            : 28e9;
-                    freqBandConfig.bandwidth =
-                        freqBand.HasMember("bandwidth") && freqBand["bandwidth"].IsNumber()
-                            ? freqBand["bandwidth"].GetDouble()
-                            : 100e6;
-                    freqBandConfig.numComponentCarriers =
-                        freqBand.HasMember("numComponentCarriers") &&
-                                freqBand["numComponentCarriers"].IsUint()
-                            ? static_cast<uint8_t>(freqBand["numComponentCarriers"].GetUint())
-                            : 1;
-                    freqBandConfig.numBandwidthParts =
-                        freqBand.HasMember("numBandwidthParts") &&
-                                freqBand["numBandwidthParts"].IsUint()
-                            ? static_cast<uint8_t>(freqBand["numBandwidthParts"].GetUint())
-                            : 1;
+                        NrOperationBand opBand;
+                        std::string type = fb["type"].GetString();
 
-                    bandConfig.frequencyBands.push_back(freqBandConfig);
+                        auto parseCarrier = [](const rapidyyjson::Value& val) -> NrFrequencyBand {
+                            NrFrequencyBand fbc;
+                            fbc.centralFrequency = val.HasMember("centralFrequency") &&
+                                                           val["centralFrequency"].IsNumber()
+                                                       ? val["centralFrequency"].GetDouble()
+                                                       : 28e9;
+                            fbc.bandwidth =
+                                val.HasMember("bandwidth") && val["bandwidth"].IsNumber()
+                                    ? val["bandwidth"].GetDouble()
+                                    : 100e6;
+                            fbc.numComponentCarriers =
+                                val.HasMember("numComponentCarriers") &&
+                                        val["numComponentCarriers"].IsUint()
+                                    ? static_cast<uint8_t>(val["numComponentCarriers"].GetUint())
+                                    : 1;
+                            fbc.numBandwidthParts =
+                                val.HasMember("numBandwidthParts") &&
+                                        val["numBandwidthParts"].IsUint()
+                                    ? static_cast<uint8_t>(val["numBandwidthParts"].GetUint())
+                                    : 1;
+                            return fbc;
+                        };
+
+                        if (type == "contiguous")
+                        {
+                            opBand.type = NrOperationBand::CONTIGUOUS;
+                            NS_ASSERT_MSG(fb.HasMember("carrier") && fb["carrier"].IsObject(),
+                                          "contiguous type must have 'carrier' object");
+                            opBand.carriers.push_back(parseCarrier(fb["carrier"]));
+                        }
+                        else if (type == "non-contiguous")
+                        {
+                            opBand.type = NrOperationBand::NON_CONTIGUOUS;
+                            NS_ASSERT_MSG(fb.HasMember("carriers") && fb["carriers"].IsArray(),
+                                          "non-contiguous type must have 'carriers' array");
+                            const auto& bList = fb["carriers"].GetArray();
+                            for (auto& b : bList)
+                            {
+                                opBand.carriers.push_back(parseCarrier(b));
+                            }
+                        }
+                        else
+                        {
+                            NS_FATAL_ERROR("Unknown band type: " << type);
+                        }
+                        bandConfig.bands.push_back(opBand);
+                    }
                 }
                 nrConfig->AddBandConfiguration(bandConfig);
             }
@@ -665,33 +715,63 @@ PhyLayerConfigurationHelper::GetConfiguration(const rapidyyjson::Value& jsonPhyL
         const auto& advancedOptions = jsonPhyLayer["advancedOptions"];
         Ptr<NrPhyLayerConfiguration> nrConfigPtr = DynamicCast<NrPhyLayerConfiguration>(phyConfig);
 
-        if (advancedOptions.HasMember("sinr-distance-attach") &&
-            advancedOptions["sinr-distance-attach"].IsObject())
+        if (advancedOptions.HasMember("islDelayMode") && advancedOptions["islDelayMode"].IsObject())
         {
-            const auto& sda = advancedOptions["sinr-distance-attach"];
+            const auto& idm = advancedOptions["islDelayMode"];
 
-            SinrDistanceAttachConfig sdaConfig;
+            IslDelayModeConfig idmConfig;
 
-            NS_ASSERT_MSG(sda.HasMember("precision") && sda["precision"].IsString(),
-                          "sinr-distance-attach must have 'precision' (TimeValue string)");
-            sdaConfig.precision = TimeValue(Time(sda["precision"].GetString())).Get();
-
-            NS_ASSERT_MSG(sda.HasMember("table") && sda["table"].IsArray(),
-                          "sinr-distance-attach must have 'table' array");
-
-            const auto& table = sda["table"].GetArray();
-            for (rapidyyjson::SizeType i = 0; i < table.Size(); ++i)
+            if (idm.HasMember("precision") && idm["precision"].IsString())
             {
-                const auto& entry = table[i];
-                NS_ASSERT_MSG(entry.HasMember("maxDistance") && entry["maxDistance"].IsNumber(),
-                              "Table entry must have maxDistance");
-                NS_ASSERT_MSG(entry.HasMember("minSINR") && entry["minSINR"].IsNumber(),
-                              "Table entry must have minSINR");
-
-                sdaConfig.table.push_back(SinrDistanceTableEntry{entry["maxDistance"].GetDouble(),
-                                                                 entry["minSINR"].GetDouble()});
+                idmConfig.precision = TimeValue(Time(idm["precision"].GetString())).Get();
             }
-            nrConfigPtr->SetSinrDistanceAttachConfig(sdaConfig);
+            else
+            {
+                idmConfig.precision = MilliSeconds(100);
+            }
+
+            if (idm.HasMember("additionalDelay") && idm["additionalDelay"].IsString())
+            {
+                idmConfig.additionalDelay =
+                    TimeValue(Time(idm["additionalDelay"].GetString())).Get();
+            }
+            else
+            {
+                idmConfig.additionalDelay = MilliSeconds(0);
+            }
+
+            if (idm.HasMember("maxISLSatDistance") && idm["maxISLSatDistance"].IsNumber())
+            {
+                idmConfig.maxISLSatDistance = idm["maxISLSatDistance"].GetDouble();
+            }
+
+            if (idm.HasMember("maxGroundStationDistance") &&
+                idm["maxGroundStationDistance"].IsNumber())
+            {
+                idmConfig.maxGroundStationDistance = idm["maxGroundStationDistance"].GetDouble();
+            }
+
+            NS_ASSERT_MSG(idm.HasMember("groundStations") && idm["groundStations"].IsArray(),
+                          "islDelayMode must have 'groundStations' array");
+
+            const auto& gsArray = idm["groundStations"].GetArray();
+            for (rapidyyjson::SizeType i = 0; i < gsArray.Size(); ++i)
+            {
+                const auto& gs = gsArray[i];
+                NS_ASSERT_MSG(gs.IsArray() && gs.Size() == 2,
+                              "groundStations entry must be an array of [lat, lon]");
+                NS_ASSERT_MSG(gs[0].IsNumber() && gs[1].IsNumber(),
+                              "groundStations entry coordinates must be numbers");
+
+                idmConfig.groundStations.emplace_back(gs[0].GetDouble(), gs[1].GetDouble());
+            }
+
+            if (idm.HasMember("updateLog") && idm["updateLog"].IsBool())
+            {
+                idmConfig.updateLog = idm["updateLog"].GetBool();
+            }
+
+            nrConfigPtr->SetIslDelayModeConfig(idmConfig);
         }
     }
 

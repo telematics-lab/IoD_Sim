@@ -20,10 +20,19 @@
 #include <ns3/abort.h>
 #include <ns3/cc-bwp-helper.h>
 
-#include <functional>
-
 namespace ns3
 {
+
+NS_OBJECT_ENSURE_REGISTERED(NrPhyLayerConfiguration);
+
+TypeId
+NrPhyLayerConfiguration::GetTypeId()
+{
+    static TypeId tid = TypeId("ns3::NrPhyLayerConfiguration")
+                            .SetParent<PhyLayerConfiguration>()
+                            .SetGroupName("IoD_Sim");
+    return tid;
+}
 
 NrPhyLayerConfiguration::NrPhyLayerConfiguration(
     std::string phyType,
@@ -119,13 +128,13 @@ NrPhyLayerConfiguration::AddBandConfiguration(const NrBandConfiguration& bandCon
 }
 
 void
-NrPhyLayerConfiguration::SetGnbAntenna(const NrAntennaConfiguration& antennaConfig)
+NrPhyLayerConfiguration::SetGnbAntenna(const std::vector<NrAntennaConfiguration>& antennaConfig)
 {
     m_gnbAntenna = antennaConfig;
 }
 
 void
-NrPhyLayerConfiguration::SetUeAntenna(const NrAntennaConfiguration& antennaConfig)
+NrPhyLayerConfiguration::SetUeAntenna(const std::vector<NrAntennaConfiguration>& antennaConfig)
 {
     m_ueAntenna = antennaConfig;
 }
@@ -151,7 +160,7 @@ NrPhyLayerConfiguration::GetSchedulerType() const
 /**
  * Get gNB antenna configuration
  */
-const NrAntennaConfiguration&
+const std::vector<NrAntennaConfiguration>&
 NrPhyLayerConfiguration::GetGnbAntenna() const
 {
     return m_gnbAntenna;
@@ -160,7 +169,7 @@ NrPhyLayerConfiguration::GetGnbAntenna() const
 /**
  * Get UE antenna configuration
  */
-const NrAntennaConfiguration&
+const std::vector<NrAntennaConfiguration>&
 NrPhyLayerConfiguration::GetUeAntenna() const
 {
     return m_ueAntenna;
@@ -409,16 +418,42 @@ NrPhyLayerConfiguration::GetGnbChannelAccessManagerAttributes() const
     return m_gnbChannelAccessManagerAttributes;
 }
 
+
+
 void
-NrPhyLayerConfiguration::SetSinrDistanceAttachConfig(const SinrDistanceAttachConfig& config)
+NrPhyLayerConfiguration::SetIslDelayModeConfig(const IslDelayModeConfig& config)
 {
-    m_sinrDistanceAttachConfig = config;
+    m_islDelayModeConfig = config;
 }
 
-std::optional<SinrDistanceAttachConfig>
-NrPhyLayerConfiguration::GetSinrDistanceAttachConfig() const
+std::optional<IslDelayModeConfig>
+NrPhyLayerConfiguration::GetIslDelayModeConfig() const
 {
-    return m_sinrDistanceAttachConfig;
+    return m_islDelayModeConfig;
+}
+
+void
+NrPhyLayerConfiguration::SetFullMeshX2Links(bool enable)
+{
+    m_fullMeshX2Links = enable;
+}
+
+bool
+NrPhyLayerConfiguration::GetFullMeshX2Links() const
+{
+    return m_fullMeshX2Links;
+}
+
+void
+NrPhyLayerConfiguration::SetEnablePcap(bool enablePcap)
+{
+    m_enablePcap = enablePcap;
+}
+
+bool
+NrPhyLayerConfiguration::GetEnablePcap() const
+{
+    return m_enablePcap;
 }
 
 } // namespace ns3

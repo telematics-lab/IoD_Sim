@@ -47,7 +47,7 @@
     },
     {
       "name": "ns3::NrMacSchedulerNs3::EnableHarqReTx",
-      "value": false
+      "value": true
     },
     {
       "name": "ns3::GeoLeoOrbitMobility::Precision",
@@ -56,6 +56,14 @@
     {
       "name": "ns3::GeoConstantVelocityMobility::Precision",
       "value": "50ms"
+    },
+    {
+      "name": "ns3::NrGnbMac::NumHarqProcess",
+      "value": 32
+    },
+    {
+      "name": "ns3::NrUeMac::NumHarqProcess",
+      "value": 32
     }
   ],
   "world": {
@@ -70,12 +78,11 @@
     {
       "type": "nr",
       "attachMethod": "max-rsrp",
-      "bands": [
+      "channels": [
         {
           "scenario": "NTN-Rural",
           "conditionModel": "Default",
           "propagationModel": "ThreeGpp",
-          "contiguousCc": true,
           "pathlossAttributes": [
             {
               "name": "ShadowingEnabled",
@@ -88,11 +95,14 @@
               "value": "0ms"
             }
           ],
-          "frequencyBands": [
+          "bands": [
             {
-              "centralFrequency": 16e9,
-              "bandwidth": 10e6,
-              "numComponentCarriers": 1
+              "type": "contiguous",
+              "carrier": {
+                "centralFrequency": 2e9,
+                "bandwidth": 20e6,
+                "numComponentCarriers": 1
+              }
             }
           ]
         }
@@ -139,15 +149,7 @@
         "properties": [
           {
             "name": "Beamwidth",
-            "value": 60
-          },
-          {
-            "name": "Orientation",
-            "value": -85
-          },
-          {
-            "name": "Elevation",
-            "value": 0 //30
+            "value": 20
           }
         ]
       },
@@ -205,7 +207,10 @@
             {
               "type": "NGBR_LOW_LAT_EMBB"
             }
-          ]
+          ],
+          "directivity": {
+            "mode": "nearest-gnb"
+          }
         }
       ],
       "mobilityModel": {
@@ -238,7 +243,10 @@
         {
           "type": "nr",
           "networkLayer": 0,
-          "role": "gNB"
+          "role": "gNB",
+          "directivity": {
+            "mode": "earth-centered"
+          }
         }
       ],
       "mobilityModel": {

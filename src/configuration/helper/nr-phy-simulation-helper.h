@@ -18,16 +18,16 @@
 #ifndef NR_PHY_SIMULATION_HELPER_H
 #define NR_PHY_SIMULATION_HELPER_H
 
+#include "ns3/nr-channel-helper.h"
+#include "ns3/nr-epc-helper.h"
+#include "ns3/nr-helper.h"
+#include "ns3/nr-netdevice-configuration.h"
+#include "ns3/object.h"
+#include "ns3/type-id.h"
 #include <ns3/beamforming-helper-base.h>
 #include <ns3/cc-bwp-helper.h>
 #include <ns3/model-configuration.h>
-#include <ns3/nr-channel-helper.h>
-#include <ns3/nr-epc-helper.h>
-#include <ns3/nr-helper.h>
-#include <ns3/object.h>
-#include <ns3/type-id.h>
 
-#include <tuple>
 #include <vector>
 
 namespace ns3
@@ -48,6 +48,13 @@ class NrPhySimulationHelper : public Object
   public:
     /** Default constructor */
     NrPhySimulationHelper(const size_t stackId);
+
+    /**
+     * Get the type ID.
+     * \return the object TypeId
+     */
+    static TypeId GetTypeId();
+
     /** Default destructor */
     ~NrPhySimulationHelper();
 
@@ -111,17 +118,21 @@ class NrPhySimulationHelper : public Object
     void SetUlErrorModel(const TypeId& ulErrorModelType,
                          const std::vector<ModelConfiguration::Attribute>& attributes = {});
 
-    OperationBandInfo CreateOperationBand(
-        const std::vector<CcBwpCreator::SimpleOperationBandConf>& bandConf,
-        const std::string& bandScenario,
-        const std::string& bandCondition,
-        const std::string& bandModel,
-        bool contiguousCc,
-        std::vector<ModelConfiguration::Attribute> channelAttributes,
-        std::vector<ModelConfiguration::Attribute> pathlossAttributes,
-        std::vector<ModelConfiguration::Attribute> phasedSpectrumAttributes,
-        uint8_t channelConfigFlags = NrChannelHelper::INIT_PROPAGATION |
-                                     NrChannelHelper::INIT_FADING);
+    struct ChannelOperationBandConf
+    {
+        bool contiguous;
+        std::vector<CcBwpCreator::SimpleOperationBandConf> carrierConfs;
+    };
+
+    void CreateChannel(const std::vector<ChannelOperationBandConf>& freqBands,
+                       const std::string& bandScenario,
+                       const std::string& bandCondition,
+                       const std::string& bandModel,
+                       std::vector<ModelConfiguration::Attribute> channelAttributes,
+                       std::vector<ModelConfiguration::Attribute> pathlossAttributes,
+                       std::vector<ModelConfiguration::Attribute> phasedSpectrumAttributes,
+                       uint8_t channelConfigFlags = NrChannelHelper::INIT_PROPAGATION |
+                                                    NrChannelHelper::INIT_FADING);
 
     void SetGnbAntenna(const std::string& antennaType,
                        const std::vector<ModelConfiguration::Attribute>& antennaProps = {},
@@ -137,29 +148,28 @@ class NrPhySimulationHelper : public Object
     void SetUePhyAttributes(const std::vector<ModelConfiguration::Attribute>& uePhyAttributes);
     void SetGnbPhyAttributes(const std::vector<ModelConfiguration::Attribute>& gnbPhyAttributes);
 
-    BandwidthPartInfoPtrVector GetAllBwps() const;
+    BandwidthPartInfoPtrVector GetBwps(uint32_t channelId,
+                                       const std::vector<ChannelBandFilter>& bandFilters) const;
 
     NetDeviceContainer InstallGnbDevices(NodeContainer& gnbNode,
                                          BandwidthPartInfoPtrVector allBwps);
-    NetDeviceContainer InstallGnbDevices(NodeContainer& gnbNode);
     NetDeviceContainer InstallUeDevices(NodeContainer& ueNodes, BandwidthPartInfoPtrVector allBwps);
-    NetDeviceContainer InstallUeDevices(NodeContainer& ueNodes);
 
     std::pair<NetDeviceContainer, NetDeviceContainer> InstallDevices(
         NodeContainer& gnbNode,
         NodeContainer& ueNodes,
         BandwidthPartInfoPtrVector allBwps);
-    std::pair<NetDeviceContainer, NetDeviceContainer> InstallDevices(NodeContainer& gnbNode,
-                                                                     NodeContainer& ueNodes);
 
-    void SetEpcHelper(TypeId epc, std::vector<ModelConfiguration::Attribute> attributes);
+    void SetEpcHelper(TypeId epc,
+                      std::vector<ModelConfiguration::Attribute> attributes,
+                      bool enablePcap = false);
     void SetBeamformingHelper(TypeId beam, std::vector<ModelConfiguration::Attribute> attributes);
 
   private:
     Ptr<NrHelper> m_nr;
     Ptr<NrEpcHelper> m_nr_epc;
     Ptr<BeamformingHelperBase> m_beamHelper;
-    std::vector<OperationBandInfo> m_bands;
+    std::vector<std::vector<OperationBandInfo>> m_channelsBands;
     size_t m_stackId = 0;
 };
 

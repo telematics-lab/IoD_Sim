@@ -80,7 +80,8 @@ To build IoD_Sim as a library, launch the following commands in the root folder 
 # Install all the required dependencies (working for Fedora, Arch Linux and Debian-based distros, manual installation required for MacOS users)
 ./tools/install-dependencies.sh
 
-# Clone ns3 and apply IoD_Sim patches
+# Clone ns3 and its contrib modules, and apply IoD_Sim patches.
+# Safe to re-run: it does nothing if everything is already prepared.
 ./tools/prepare-ns3.sh
 
 # Configure IoD_Sim (debug mode, add "--mode default" for default one, release not yet supported)
@@ -92,15 +93,17 @@ cd ns3 && ./ns3 build
 
 After the build, binaries can be found in the `ns3/build` folder.
 
-In particular, to run a JSON scenarios the `ns3/build/ns3.45-scenario-debug` (`ns3/build/ns3.45-scenario-debug`) executable can be used in this way:
+In particular, to run a JSON scenarios the `ns3/build/ns3.48-scenario-debug` (`ns3/build/ns3.48-scenario-debug`) executable can be used in this way:
 ```bash
-./ns3/build/ns3.45-scenario-default --config=/path/to/scenario.json
+./ns3/build/ns3.48-scenario-default --config=/path/to/scenario.json
 # You can also use ./ns3 script using:
 ./ns3 run "scenario --config=/path/to/scenario.json"
 ```
 
 The results output directory can be defined in the JSON scenario with the "resultsPath" key.
 In the examples, you will usually find the path to "../results/". In this folder there will be a folder for every execution with this name format: "<scenario_name>-<date>.<time>" (e.g. test-trace-2025-11-27.20-34-52).
+
+> **Note**: IoD_Sim includes some features that execute CLI commands during the simulation (e.g., downloading files via curl or generating GUI previews). This behavior is controlled by the `ENABLE_CLI_COMMANDS` macro in `src/scenario.h`, which is enabled by default. To compile without these features, you can pass `--no-cli` to `configure-iodsim.sh`.
 
 If you want a statically compiled binary usable on any system, you can use the docker builder as:
 ```bash
@@ -140,8 +143,9 @@ When completed, the `results` folder will contain the results of the simulation.
 Each version of IoD_Sim relies on a specific release of ns-3. A compatibility table can be found below:
 
 | IoD_Sim version| ns-3 version | 5G LENA version | Build system  | Release date       |
-| :------------: | :-----------:| :-----------:   | :-----------: |--------------------|
-| v4.1.0         | ns-3.45      | 5g-lena-v4.1.y  | cmake         | January 9, 2026  |
+| :------------: | :-----------:| :-------------: | :-----------: |--------------------|
+| v4.2.0         | ns-3.48      | 5g-lena-v5.1.y  | cmake         | December 1, 2026   |
+| v4.1.0         | ns-3.45      | 5g-lena-v4.1.y  | cmake         | January 9, 2026    |
 | v4.0.2         | ns-3.42      |      N/A        | cmake         | January 9, 2025    |
 | v4.0.1         | ns-3.42      |      N/A        | cmake         | June 5, 2024       |
 | v4.0.0         | ns-3.42      |      N/A        | cmake         | June 2, 2024       |

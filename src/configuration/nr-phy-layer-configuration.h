@@ -28,6 +28,7 @@
 #include <ns3/wifi-phy.h>
 
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -85,12 +86,26 @@ struct NrFrequencyBand
 };
 
 /**
+ * Data structure for NR usage of frequency band
+ */
+struct NrOperationBand
+{
+    enum Type
+    {
+        CONTIGUOUS,
+        NON_CONTIGUOUS
+    };
+
+    Type type = CONTIGUOUS;
+    std::vector<NrFrequencyBand> carriers;
+};
+
+/**
  * Data structure for NR band configuration
  */
 struct NrBandConfiguration
 {
-    std::vector<NrFrequencyBand> frequencyBands;
-    bool contiguousCc = true;
+    std::vector<NrOperationBand> bands;
     // Channel configuration for this band
     NrChannelConfiguration channel;
     std::vector<ModelConfiguration::Attribute> channelConditionAttributes;
@@ -103,24 +118,26 @@ struct NrBandConfiguration
  */
 struct NrAntennaConfiguration
 {
+    std::optional<uint32_t> bwpId = std::nullopt;
     std::string type = "ns3::IsotropicAntennaModel";
     std::vector<ModelConfiguration::Attribute> properties;
     std::vector<ModelConfiguration::Attribute> arrayProperties;
 };
 
-/**
- * Data structure for SINR-Distance Attachment configuration
- */
-struct SinrDistanceTableEntry
-{
-    double maxDistance;
-    double minSinr;
-};
 
-struct SinrDistanceAttachConfig
+
+/**
+ * Data structure for ISL Delay Mode configuration
+ */
+struct IslDelayModeConfig
 {
     Time precision;
-    std::vector<SinrDistanceTableEntry> table;
+    Time additionalDelay;
+    double maxISLSatDistance = std::numeric_limits<double>::infinity(); // no limit
+    double maxGroundStationDistance =
+        std::numeric_limits<double>::infinity();           // default infinity/large number
+    std::vector<std::pair<double, double>> groundStations; // <latitude, longitude>
+    bool updateLog = false;
 };
 
 /**
@@ -130,6 +147,12 @@ struct SinrDistanceAttachConfig
 class NrPhyLayerConfiguration : public PhyLayerConfiguration
 {
   public:
+    /**
+     * Get the type ID.
+     * \return the object TypeId
+     */
+    static TypeId GetTypeId();
+
     /**
      * Create a new object instance.
      *
@@ -211,12 +234,12 @@ class NrPhyLayerConfiguration : public PhyLayerConfiguration
     /**
      * Set gNB antenna configuration
      */
-    void SetGnbAntenna(const NrAntennaConfiguration& antennaConfig);
+    void SetGnbAntenna(const std::vector<NrAntennaConfiguration>& antennaConfig);
 
     /**
      * Set UE antenna configuration
      */
-    void SetUeAntenna(const NrAntennaConfiguration& antennaConfig);
+    void SetUeAntenna(const std::vector<NrAntennaConfiguration>& antennaConfig);
 
     /**
      * Get beamforming method
@@ -231,11 +254,11 @@ class NrPhyLayerConfiguration : public PhyLayerConfiguration
     /**
      * Get gNB antenna configuration
      */
-    const NrAntennaConfiguration& GetGnbAntenna() const;
+    const std::vector<NrAntennaConfiguration>& GetGnbAntenna() const;
     /**
      * Get UE antenna configuration
      */
-    const NrAntennaConfiguration& GetUeAntenna() const;
+    const std::vector<NrAntennaConfiguration>& GetUeAntenna() const;
 
     /**
      * Get UE PHY attributes
@@ -422,17 +445,41 @@ class NrPhyLayerConfiguration : public PhyLayerConfiguration
      */
     std::string GetAttachMethod() const;
 
-    /**
-     * Set the SINR-Distance attachment configuration
-     * \param config The configuration
-     */
-    void SetSinrDistanceAttachConfig(const SinrDistanceAttachConfig& config);
+
 
     /**
-     * Get the SINR-Distance attachment configuration
+     * Set the ISL delay mode configuration
+     * \param config The configuration
+     */
+    void SetIslDelayModeConfig(const IslDelayModeConfig& config);
+
+    /**
+     * Get the ISL delay mode configuration
      * \return The configuration
      */
-    std::optional<SinrDistanceAttachConfig> GetSinrDistanceAttachConfig() const;
+    std::optional<IslDelayModeConfig> GetIslDelayModeConfig() const;
+
+    /**
+     * Set if full mesh X2 links should be created among gNBs
+     * \param enable True if full mesh X2 links should be enabled
+     */
+    void SetFullMeshX2Links(bool enable);
+
+    /**
+     * Get if full mesh X2 links should be created among gNBs
+     * \return True if full mesh X2 links are enabled
+     */
+    bool GetFullMeshX2Links() const;
+
+    /**
+     * Set Enable Pcap
+     */
+    void SetEnablePcap(bool enablePcap);
+
+    /**
+     * Get Enable Pcap
+     */
+    bool GetEnablePcap() const;
 
   private:
     std::string m_attachMethod = "closest";
@@ -446,8 +493,8 @@ class NrPhyLayerConfiguration : public PhyLayerConfiguration
     TypeId m_ulErrorModelType;
     std::vector<ModelConfiguration::Attribute> m_ulErrorModelAttributes;
     std::vector<NrBandConfiguration> m_bandsConfig;
-    NrAntennaConfiguration m_ueAntenna;
-    NrAntennaConfiguration m_gnbAntenna;
+    std::vector<NrAntennaConfiguration> m_ueAntenna;
+    std::vector<NrAntennaConfiguration> m_gnbAntenna;
     std::vector<ModelConfiguration::Attribute> m_uePhyAttributes;
     std::vector<ModelConfiguration::Attribute> m_gnbPhyAttributes;
     std::vector<ModelConfiguration::Attribute> m_beamformingAttributes;
@@ -463,7 +510,10 @@ class NrPhyLayerConfiguration : public PhyLayerConfiguration
     std::vector<ModelConfiguration::Attribute> m_ueChannelAccessManagerAttributes;
     TypeId m_gnbChannelAccessManagerType;
     std::vector<ModelConfiguration::Attribute> m_gnbChannelAccessManagerAttributes;
-    std::optional<SinrDistanceAttachConfig> m_sinrDistanceAttachConfig;
+
+    std::optional<IslDelayModeConfig> m_islDelayModeConfig;
+    bool m_enablePcap = false;
+    bool m_fullMeshX2Links = true;
 };
 
 } // namespace ns3

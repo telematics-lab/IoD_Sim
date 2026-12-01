@@ -23,7 +23,15 @@
     },
     {
       "name": "ns3::NrMacSchedulerNs3::EnableHarqReTx",
-      "value": false // Deactivated HARQ for satellite communication
+      "value": true
+    },
+    {
+      "name": "ns3::NrGnbMac::NumHarqProcess",
+      "value": 32
+    },
+    {
+      "name": "ns3::NrUeMac::NumHarqProcess",
+      "value": 32
     }
   ],
   "world": {
@@ -38,12 +46,11 @@
     {
       "type": "nr",
       "attachMethod": "max-rsrp",
-      "bands": [
+      "channels": [
         {
           "scenario": "NTN-Rural",
           "conditionModel": "Default",
           "propagationModel": "ThreeGpp",
-          "contiguousCc": true,
           "pathlossAttributes": [
             {
               "name": "ShadowingEnabled",
@@ -56,11 +63,14 @@
               "value": "300ms"
             }
           ],
-          "frequencyBands": [
+          "bands": [
             {
-              "centralFrequency": 28e9,
-              "bandwidth": 10e6,
-              "numComponentCarriers": 1
+              "type": "contiguous",
+              "carrier": {
+                "centralFrequency": 28e9,
+                "bandwidth": 10e6,
+                "numComponentCarriers": 1
+              }
             }
           ]
         }

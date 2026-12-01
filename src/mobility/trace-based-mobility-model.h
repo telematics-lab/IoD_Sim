@@ -16,7 +16,14 @@ class TraceBasedMobilityModel : public GeocentricMobilityModel
     static TypeId GetTypeId();
 
     TraceBasedMobilityModel();
-    ~TraceBasedMobilityModel();
+    TraceBasedMobilityModel(const TraceBasedMobilityModel& other);
+    virtual ~TraceBasedMobilityModel();
+
+    /**
+     * \brief Copy the mobility model
+     * \return a copy of the mobility model
+     */
+    virtual Ptr<MobilityModel> Copy() const override;
 
     void SetTraceFile(std::string file);
     void SetDeviceId(std::string deviceId);
@@ -25,6 +32,7 @@ class TraceBasedMobilityModel : public GeocentricMobilityModel
     Time GetPrecision() const;
 
   private:
+    void DoInitialize() override;
     Vector DoGetPosition(PositionType type) const override;
     void DoSetPosition(const Vector& position, PositionType type) override;
     Vector DoGetVelocity() const override;

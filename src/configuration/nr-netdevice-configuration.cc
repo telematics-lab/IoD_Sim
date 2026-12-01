@@ -26,25 +26,53 @@ class NrNetdeviceConfigurationPriv
     static const NrRole ParseRole(const std::string rawRole)
     {
         if (rawRole == "UE")
+        {
             return NrRole::nrUE;
+        }
         else if (rawRole == "gNB")
+        {
             return NrRole::gNB;
+        }
         else
+        {
             NS_FATAL_ERROR("Unsupported NR Role: " << rawRole);
+        }
     }
 };
+
+NS_OBJECT_ENSURE_REGISTERED(NrNetdeviceConfiguration);
+
+TypeId
+NrNetdeviceConfiguration::GetTypeId()
+{
+    static TypeId tid = TypeId("ns3::NrNetdeviceConfiguration")
+                            .SetParent<NetdeviceConfiguration>()
+                            .SetGroupName("IoD_Sim");
+    return tid;
+}
 
 NrNetdeviceConfiguration::NrNetdeviceConfiguration(
     const std::string type,
     const std::string rawRole,
-    const std::vector<NrBearerConfiguration> bearers,
+    const std::vector<NrQosFlowConfiguration> qosFlows,
     const std::vector<NrPhyProperty> phyProperties,
     const std::optional<uint32_t> networkLayerId,
-    const std::optional<ModelConfiguration> antennaModel)
-    : NetdeviceConfiguration{type, networkLayerId, antennaModel},
+    const std::vector<AntennaModelConfiguration>& antennaModels,
+    const std::vector<OutputLinkConfiguration>& outputLinks,
+    const std::vector<DirectivityConfiguration>& directivity,
+    const uint32_t channelId,
+    const std::vector<ChannelBandFilter> channelBands,
+    const std::vector<NrPhyProperty> rrcProperties,
+    const std::vector<X2NeighborConfiguration> x2Neighbors)
+    : NetdeviceConfiguration{type, networkLayerId, antennaModels, directivity},
       m_role{NrNetdeviceConfigurationPriv::ParseRole(rawRole)},
-      m_bearers{bearers},
-      m_phyProperties{phyProperties}
+      m_qosFlows{qosFlows},
+      m_phyProperties{phyProperties},
+      m_rrcProperties{rrcProperties},
+      m_outputLinks{outputLinks},
+      m_x2Neighbors{x2Neighbors},
+      m_channelId{channelId},
+      m_channelBands{channelBands}
 {
 }
 
@@ -58,16 +86,46 @@ NrNetdeviceConfiguration::GetRole() const
     return m_role;
 }
 
-const std::vector<NrBearerConfiguration>
-NrNetdeviceConfiguration::GetBearers() const
+const std::vector<NrQosFlowConfiguration>
+NrNetdeviceConfiguration::GetQosFlows() const
 {
-    return m_bearers;
+    return m_qosFlows;
 }
 
 const std::vector<NrPhyProperty>
 NrNetdeviceConfiguration::GetPhyProperties() const
 {
     return m_phyProperties;
+}
+
+const std::vector<NrPhyProperty>
+NrNetdeviceConfiguration::GetRrcProperties() const
+{
+    return m_rrcProperties;
+}
+
+const std::vector<X2NeighborConfiguration>
+NrNetdeviceConfiguration::GetX2Neighbors() const
+{
+    return m_x2Neighbors;
+}
+
+const std::vector<OutputLinkConfiguration>
+NrNetdeviceConfiguration::GetOutputLinks() const
+{
+    return m_outputLinks;
+}
+
+const uint32_t
+NrNetdeviceConfiguration::GetChannelId() const
+{
+    return m_channelId;
+}
+
+const std::vector<ChannelBandFilter>
+NrNetdeviceConfiguration::GetChannelBands() const
+{
+    return m_channelBands;
 }
 
 } // namespace ns3

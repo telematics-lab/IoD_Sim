@@ -19,13 +19,40 @@
 #define NETDEVICE_CONFIGURATION_H
 
 #include <ns3/model-configuration.h>
+#include <ns3/nstime.h>
 #include <ns3/object.h>
+#include <ns3/vector.h>
 
 #include <optional>
 #include <vector>
 
 namespace ns3
 {
+
+struct DirectivityConfiguration
+{
+    std::string mode;
+    std::string coordinates = "geocentric";
+    Vector position = Vector(0, 0, 0);
+    Time precision = MilliSeconds(100);
+    std::string key = "";
+    uint32_t index = 0;
+    std::optional<uint32_t> bwpId = std::nullopt;
+    std::optional<double> downtiltOffset = std::nullopt;
+    std::optional<double> bearingOffset = std::nullopt;
+};
+
+struct OutputLinkConfiguration
+{
+    uint32_t sourceBwp;
+    uint32_t targetBwp;
+};
+
+struct AntennaModelConfiguration
+{
+    std::optional<uint32_t> bwpId = std::nullopt;
+    ModelConfiguration model;
+};
 
 /**
  * \brief Data class to recnognize and configure a Network Device for an entity to be simulated.
@@ -43,18 +70,28 @@ class NetdeviceConfiguration : public Object
      */
     NetdeviceConfiguration(const std::string type,
                            const std::optional<uint32_t> networkLayerId,
-                           const std::optional<ModelConfiguration> antennaModel);
+                           const std::vector<AntennaModelConfiguration>& antennaModels,
+                           const std::vector<DirectivityConfiguration>& directivity =
+                               std::vector<DirectivityConfiguration>());
+    /**
+     * Get the type ID.
+     * \return the object TypeId
+     */
+    static TypeId GetTypeId();
     /** \return The type of the Network Device. */
     const std::string GetType() const;
     /** \return The reference network layer identifier. */
     virtual const std::optional<uint32_t> GetNetworkLayerId() const;
     /** \return The antenna model configuration for the Network Device. */
-    std::optional<ModelConfiguration> GetAntennaModel() const;
+    std::vector<AntennaModelConfiguration> GetAntennaModels() const;
+    /** \return The directivity configuration for the Network Device. */
+    std::vector<DirectivityConfiguration> GetDirectivity() const;
 
   private:
     const std::string m_type;
     const std::optional<uint32_t> m_networkLayerId;
-    const std::optional<ModelConfiguration> m_antennaModel;
+    const std::vector<AntennaModelConfiguration> m_antennaModels;
+    const std::vector<DirectivityConfiguration> m_directivity;
 };
 
 } // namespace ns3

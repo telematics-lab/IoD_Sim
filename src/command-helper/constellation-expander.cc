@@ -17,12 +17,16 @@
  */
 #include "constellation-expander.h"
 
+#include "../scenario.h"
+
+#include <ns3/angles.h>
 #include <ns3/assert.h>
 #include <ns3/fatal-error.h>
 #include <ns3/log.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,10 +47,40 @@ NS_LOG_COMPONENT_DEFINE("ConstellationExpander");
 // Static cache for "now" timestamp
 static std::time_t g_nowTimestamp = 0;
 
+// Wrap an angle in degrees to [-180, 180), the range GeoLeoOrbitMobility uses for longitudes.
+static double
+NormalizeLongitude(double deg)
+{
+    deg = std::fmod(deg + 180.0, 360.0);
+    if (deg < 0.0)
+    {
+        deg += 360.0;
+    }
+    return deg - 180.0;
+}
+
+// Wrap an angle in degrees to [0, 360), the range GeoLeoOrbitMobility uses for in-plane offsets.
+static double
+NormalizeOffset(double deg)
+{
+    deg = std::fmod(deg, 360.0);
+    if (deg < 0.0)
+    {
+        deg += 360.0;
+    }
+    // The addition collapses -0.0, which would otherwise reach the expanded JSON.
+    return deg + 0.0;
+}
+
 // Helper to fetch content from a URL using curl.
 static std::string
 GetUrlContent(const std::string& url)
 {
+#ifndef ENABLE_CLI_COMMANDS
+    NS_FATAL_ERROR(
+        "Downloading files via curl is not available without CLI command enabled at compile time.");
+    return "";
+#else
     // Check if curl is available
     if (std::system("which curl > /dev/null 2>&1") != 0)
     {
@@ -81,6 +115,7 @@ GetUrlContent(const std::string& url)
     }
 
     return result;
+#endif
 }
 
 std::time_t
@@ -125,7 +160,8 @@ ConstellationExpander::HasConstellationParameter(const rapidyyjson::Value& satel
 std::vector<rapidyyjson::Value>
 ConstellationExpander::ExpandConstellation(const rapidyyjson::Value& templateSat,
                                            const std::string& scenarioPath,
-                                           rapidyyjson::Document::AllocatorType& allocator)
+                                           rapidyyjson::Document::AllocatorType& allocator,
+                                           const rapidyyjson::Value* globalOrigin)
 {
     NS_LOG_FUNCTION_NOARGS();
 
@@ -140,24 +176,130 @@ ConstellationExpander::ExpandConstellation(const rapidyyjson::Value& templateSat
     NS_ASSERT_MSG(constellationDef["distribution"].IsString(), "'distribution' must be a string");
 
     std::string distribution = constellationDef["distribution"].GetString();
+    const rapidyyjson::Value* origin = SelectOrigin(constellationDef, globalOrigin);
 
     if (distribution == "file")
     {
+        if (origin != nullptr)
+        {
+            NS_LOG_WARN("'origin' does not apply to the 'file' distribution: TLE data already "
+                        "pins each satellite to an absolute position. Ignoring it.");
+        }
         return ExpandFromFile(constellationDef, templateSat, scenarioPath, allocator);
     }
     else if (distribution == "uniform-orbits")
     {
-        return ExpandUniformOrbits(constellationDef, templateSat, allocator);
+        return ExpandUniformOrbits(constellationDef, templateSat, allocator, origin);
     }
     else if (distribution == "one")
     {
-        return ExpandSingleSat(constellationDef, templateSat, allocator);
+        return ExpandSingleSat(constellationDef, templateSat, allocator, origin);
     }
     else
     {
         NS_FATAL_ERROR("Unknown constellation distribution type: " << distribution);
         return {};
     }
+}
+
+const rapidyyjson::Value*
+ConstellationExpander::SelectOrigin(const rapidyyjson::Value& definition,
+                                    const rapidyyjson::Value* inherited)
+{
+    if (definition.HasMember("origin"))
+    {
+        return &definition["origin"];
+    }
+
+    return inherited;
+}
+
+ConstellationExpander::OrbitAnchor
+ConstellationExpander::ResolveAnchor(const rapidyyjson::Value* origin,
+                                     double inclinationDeg,
+                                     bool retrograde)
+{
+    OrbitAnchor anchor;
+
+    if (origin == nullptr)
+    {
+        // No area of interest declared: keep the historical placement, i.e. the first satellite
+        // of every orbital plane sits at (inclination degrees N, 0 degrees E).
+        return anchor;
+    }
+
+    NS_ASSERT_MSG(origin->IsObject(), "'origin' must be a JSON object");
+    NS_ASSERT_MSG(origin->HasMember("latitude") && (*origin)["latitude"].IsNumber(),
+                  "'origin' must have a numeric 'latitude' field");
+    NS_ASSERT_MSG(origin->HasMember("longitude") && (*origin)["longitude"].IsNumber(),
+                  "'origin' must have a numeric 'longitude' field");
+
+    const double originLat = (*origin)["latitude"].GetDouble();
+    const double originLon = (*origin)["longitude"].GetDouble();
+
+    NS_ASSERT_MSG(originLat >= -90.0 && originLat <= 90.0,
+                  "'origin.latitude' must lie within [-90, 90], got " << originLat);
+
+    bool ascending = true;
+    if (origin->HasMember("pass"))
+    {
+        NS_ASSERT_MSG((*origin)["pass"].IsString(), "'origin.pass' must be a string");
+        const std::string pass = (*origin)["pass"].GetString();
+        NS_ASSERT_MSG(pass == "ascending" || pass == "descending",
+                      "'origin.pass' must be either \"ascending\" or \"descending\", got " << pass);
+        ascending = (pass == "ascending");
+    }
+
+    // GeoLeoOrbitMobility puts a satellite, in geocentric coordinates and at simulation time 0,
+    // at
+    //     p / R = cos(o) * (cos(i)cos(L), cos(i)sin(L), sin(i)) + sin(o) * (-sin(L), cos(L), 0)
+    // with i the inclination, L the "Longitude" attribute and o the "Offset" one. That is
+    //     sin(lat) = sin(i) cos(o)      and      lon = L + atan2(sin(o), cos(i) cos(o)),
+    // which inverts into the anchor below. Note the position at time 0 does not depend on the
+    // direction of travel, so the same inversion holds for retrograde orbits.
+    const double inclination = DegreesToRadians(inclinationDeg);
+    const double sinI = std::sin(inclination);
+    const double cosI = std::cos(inclination);
+
+    double offset = 0.0;
+    if (std::abs(sinI) > 1e-12)
+    {
+        double cosOffset = std::sin(DegreesToRadians(originLat)) / sinI;
+        if (cosOffset > 1.0 || cosOffset < -1.0)
+        {
+            // Printed unconditionally: it silently moves a satellite away from where the user
+            // asked for it, so it must not depend on ConstellationExpander logging being on.
+            const double reachableLat =
+                (originLat >= 0.0 ? 1.0 : -1.0) * std::min(inclinationDeg, 180.0 - inclinationDeg);
+            std::cerr << "WARNING: origin latitude " << originLat
+                      << " deg is out of reach of an orbit inclined by " << inclinationDeg
+                      << " deg (it never goes past +/-" << std::abs(reachableLat)
+                      << " deg). Its first satellite starts at (" << reachableLat << ", "
+                      << originLon << ") instead." << std::endl;
+            cosOffset = std::clamp(cosOffset, -1.0, 1.0);
+        }
+        offset = std::acos(cosOffset);
+
+        // Both +offset and -offset put the satellite over the origin; they differ in whether it
+        // is climbing north or heading south from there. The satellite travels towards growing
+        // offsets unless the orbit runs against the Earth rotation, in which case the two
+        // branches swap.
+        const bool towardsGrowingOffset = (inclinationDeg > 90.0) == retrograde;
+        if (ascending == towardsGrowingOffset)
+        {
+            offset = -offset;
+        }
+    }
+
+    anchor.offset = NormalizeOffset(RadiansToDegrees(offset));
+    anchor.longitude = NormalizeLongitude(
+        originLon - RadiansToDegrees(std::atan2(std::sin(offset), cosI * std::cos(offset))));
+
+    NS_LOG_INFO("Anchored a " << inclinationDeg << " deg orbit on origin (" << originLat << ", "
+                              << originLon << ") with Longitude=" << anchor.longitude
+                              << " deg, Offset=" << anchor.offset << " deg");
+
+    return anchor;
 }
 
 std::vector<rapidyyjson::Value>
@@ -352,7 +494,8 @@ ConstellationExpander::ExpandFromFile(const rapidyyjson::Value& constellationDef
 std::vector<rapidyyjson::Value>
 ConstellationExpander::ExpandUniformOrbits(const rapidyyjson::Value& constellationDef,
                                            const rapidyyjson::Value& templateSat,
-                                           rapidyyjson::Document::AllocatorType& allocator)
+                                           rapidyyjson::Document::AllocatorType& allocator,
+                                           const rapidyyjson::Value* origin)
 {
     NS_LOG_FUNCTION_NOARGS();
 
@@ -393,20 +536,22 @@ ConstellationExpander::ExpandUniformOrbits(const rapidyyjson::Value& constellati
             retrograde = orbitDef["retrograde-orbit"].GetBool();
         }
 
+        // The anchor shifts the whole orbital grid so that its first satellite flies over the
+        // origin at simulation time 0. Without an origin it is (0, 0) and nothing moves. An
+        // orbit block may name its own origin, which shadows the constellation-wide one.
+        const OrbitAnchor anchor =
+            ResolveAnchor(SelectOrigin(orbitDef, origin), inclination, retrograde);
+
         // Distribute orbits uniformly across longitudes
         for (uint32_t orbitIdx = 0; orbitIdx < orbitsPerLongitude; ++orbitIdx)
         {
-            double longitude = (orbitIdx * 360.0) / orbitsPerLongitude;
-            // Normalize longitude to range -180 to 180
-            if (longitude > 180.0)
-            {
-                longitude -= 360.0;
-            }
+            double longitude =
+                NormalizeLongitude(anchor.longitude + (orbitIdx * 360.0) / orbitsPerLongitude);
 
             // Distribute satellites uniformly within each orbit
             for (uint32_t satIdx = 0; satIdx < satsPerOrbit; ++satIdx)
             {
-                double offset = (satIdx * 360.0) / satsPerOrbit;
+                double offset = NormalizeOffset(anchor.offset + (satIdx * 360.0) / satsPerOrbit);
 
                 // Copy template without !constellation
                 rapidyyjson::Value satConfig = CreateSatelliteTemplate(templateSat, allocator);
@@ -473,7 +618,8 @@ ConstellationExpander::ExpandUniformOrbits(const rapidyyjson::Value& constellati
 std::vector<rapidyyjson::Value>
 ConstellationExpander::ExpandSingleSat(const rapidyyjson::Value& constellationDef,
                                        const rapidyyjson::Value& templateSat,
-                                       rapidyyjson::Document::AllocatorType& allocator)
+                                       rapidyyjson::Document::AllocatorType& allocator,
+                                       const rapidyyjson::Value* origin)
 {
     NS_LOG_FUNCTION_NOARGS();
 
@@ -481,15 +627,20 @@ ConstellationExpander::ExpandSingleSat(const rapidyyjson::Value& constellationDe
     NS_ASSERT_MSG(constellationDef["orbit"].IsObject(), "'orbit' must be an object");
 
     const auto& orbitDef = constellationDef["orbit"];
+    origin = SelectOrigin(orbitDef, origin);
 
     NS_ASSERT_MSG(orbitDef.HasMember("altitude") && orbitDef["altitude"].IsNumber(),
                   "Orbit must have numeric 'altitude' field");
     NS_ASSERT_MSG(orbitDef.HasMember("inclination") && orbitDef["inclination"].IsNumber(),
                   "Orbit must have numeric 'inclination' field");
-    NS_ASSERT_MSG(orbitDef.HasMember("longitude") && orbitDef["longitude"].IsNumber(),
-                  "Orbit must have numeric 'longitude' field");
-    NS_ASSERT_MSG(orbitDef.HasMember("offset") && orbitDef["offset"].IsNumber(),
-                  "Orbit must have numeric 'offset' field");
+    // 'longitude' and 'offset' are relative to the anchor, so an anchored satellite may omit
+    // them and simply sit over the origin.
+    NS_ASSERT_MSG(origin != nullptr ||
+                      (orbitDef.HasMember("longitude") && orbitDef["longitude"].IsNumber()),
+                  "Orbit must have numeric 'longitude' field when no 'origin' is defined");
+    NS_ASSERT_MSG(origin != nullptr ||
+                      (orbitDef.HasMember("offset") && orbitDef["offset"].IsNumber()),
+                  "Orbit must have numeric 'offset' field when no 'origin' is defined");
     // Determine mobility model type (circular default, sgp4 optional)
     std::string model = "circular";
     if (constellationDef.HasMember("model"))
@@ -499,14 +650,28 @@ ConstellationExpander::ExpandSingleSat(const rapidyyjson::Value& constellationDe
 
     double altitude = orbitDef["altitude"].GetDouble();
     double inclination = orbitDef["inclination"].GetDouble();
-    double longitude = orbitDef["longitude"].GetDouble();
-    double offset = orbitDef["offset"].GetDouble();
     bool retrograde = false;
 
     if (orbitDef.HasMember("retrograde-orbit") && orbitDef["retrograde-orbit"].IsBool())
     {
         retrograde = orbitDef["retrograde-orbit"].GetBool();
     }
+
+    const OrbitAnchor anchor = ResolveAnchor(origin, inclination, retrograde);
+    double longitude = anchor.longitude;
+    double offset = anchor.offset;
+
+    if (orbitDef.HasMember("longitude"))
+    {
+        longitude += orbitDef["longitude"].GetDouble();
+    }
+    if (orbitDef.HasMember("offset"))
+    {
+        offset += orbitDef["offset"].GetDouble();
+    }
+
+    longitude = NormalizeLongitude(longitude);
+    offset = NormalizeOffset(offset);
 
     // Copy template without !constellation
     rapidyyjson::Value satConfig = CreateSatelliteTemplate(templateSat, allocator);

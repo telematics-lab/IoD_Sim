@@ -69,7 +69,7 @@ GeoLeoOrbitMobility::GetTypeId()
                       DoubleValue(0.0),
                       MakeDoubleAccessor(&GeoLeoOrbitMobility::SetLongitudeOffset,
                                          &GeoLeoOrbitMobility::GetLongitudeOffset),
-                      MakeDoubleChecker<double>(-180.0, 180.0))
+                      MakeDoubleChecker<double>())
         .AddAttribute(
             "RetrogradeOrbit",
             "If true, the satellite moves in the opposite direction of the Earth's rotation",
@@ -81,7 +81,7 @@ GeoLeoOrbitMobility::GetTypeId()
             "The initial offset of the satellite in degrees",
             DoubleValue(0.0),
             MakeDoubleAccessor(&GeoLeoOrbitMobility::SetOffset, &GeoLeoOrbitMobility::GetOffset),
-            MakeDoubleChecker<double>(0, 360.0))
+            MakeDoubleChecker<double>())
         .AddAttribute("TleLine1",
                       "TLE Line 1",
                       StringValue(""),
@@ -102,20 +102,57 @@ GeoLeoOrbitMobility::GetTypeId()
                       MakeStringChecker());
 }
 
+
 GeoLeoOrbitMobility::GeoLeoOrbitMobility()
     : GeocentricMobilityModel()
 {
     NS_LOG_FUNCTION_NOARGS();
 }
 
+GeoLeoOrbitMobility::GeoLeoOrbitMobility(const GeoLeoOrbitMobility& other)
+    : GeocentricMobilityModel(other),
+      m_orbitHeight(other.m_orbitHeight),
+      m_inclination(other.m_inclination),
+      m_longitude(other.m_longitude),
+      m_offset(other.m_offset),
+      m_retrogradeOrbit(other.m_retrogradeOrbit),
+      m_position(other.m_position),
+      m_precision(other.m_precision),
+      m_tleLine1(other.m_tleLine1),
+      m_tleLine2(other.m_tleLine2),
+      m_tleStartTime(other.m_tleStartTime),
+      m_tleStartTimeString(other.m_tleStartTimeString)
+{
+    NS_LOG_FUNCTION(this << &other);
+    if (!m_tleLine1.empty() && !m_tleLine2.empty())
+    {
+        InitializeFromTLE();
+    }
+}
+
 GeoLeoOrbitMobility::~GeoLeoOrbitMobility()
 {
+}
+
+Ptr<MobilityModel>
+GeoLeoOrbitMobility::Copy() const
+{
+    return CreateObject<GeoLeoOrbitMobility>(*this);
 }
 
 void
 GeoLeoOrbitMobility::SetLongitudeOffset(double longitude)
 {
     NS_LOG_FUNCTION(this << longitude);
+    longitude = std::fmod(longitude, 360.0);
+    if (longitude > 180.0)
+    {
+        longitude -= 360.0;
+    }
+    else if (longitude < -180.0)
+    {
+        longitude += 360.0;
+    }
     m_longitude = DegreesToRadians(longitude);
     Update();
 }
@@ -131,6 +168,11 @@ void
 GeoLeoOrbitMobility::SetOffset(double offset)
 {
     NS_LOG_FUNCTION(this << offset);
+    offset = std::fmod(offset, 360.0);
+    if (offset < 0)
+    {
+        offset += 360.0;
+    }
     m_offset = DegreesToRadians(offset);
     Update();
 }
@@ -364,7 +406,7 @@ GeoLeoOrbitMobility::DoGetGeocentricVelocity() const
     Vector3D pos = DoGetPosition(PositionType::GEOCENTRIC);
     pos = Vector3D(pos.x / pos.GetLength(), pos.y / pos.GetLength(), pos.z / pos.GetLength());
     Vector3D heading = CrossProduct(PlaneNorm(), pos);
-    return Product(GetSpeed(), heading);
+    return GetSpeed() * heading;
 }
 
 Vector
@@ -421,8 +463,8 @@ GeoLeoOrbitMobility::RotatePlane(double a, const Vector3D& x) const
 {
     Vector3D n = PlaneNorm();
 
-    return Product(DotProduct(n, x), n) + Product(cos(a), CrossProduct(CrossProduct(n, x), n)) +
-           Product(sin(a), CrossProduct(n, x));
+    return (DotProduct(n, x) * n) + (cos(a) * CrossProduct(CrossProduct(n, x), n)) +
+           (sin(a) * CrossProduct(n, x));
 }
 
 double
@@ -436,9 +478,8 @@ GeoLeoOrbitMobility::CalcPosition(Time t) const
 {
     double lat = CalcLatitude();
     // account for orbit latitude and earth rotation offset
-    Vector3D x = Product(
-        m_orbitHeight * 1000,
-        Vector3D(cos(m_inclination) * cos(lat), cos(m_inclination) * sin(lat), sin(m_inclination)));
+    Vector3D x = (m_orbitHeight * 1000) *
+        Vector3D(cos(m_inclination) * cos(lat), cos(m_inclination) * sin(lat), sin(m_inclination));
 
     return RotatePlane(GetProgress(t), x);
 }
@@ -497,7 +538,6 @@ GeoLeoOrbitMobility::GetInclination() const
 void
 GeoLeoOrbitMobility::SetInclination(double incl)
 {
-    NS_ASSERT_MSG(incl != 0.0, "Plane must not be orthogonal to axis");
     m_inclination = DegreesToRadians(incl);
     Update();
 }

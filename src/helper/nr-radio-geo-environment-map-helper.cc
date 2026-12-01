@@ -4,6 +4,8 @@
 
 #include "nr-radio-geo-environment-map-helper.h"
 
+// #define SINR_RADIO_MAP_PRINT_DEBUG
+
 #include "ns3/abort.h"
 #include "ns3/beamforming-vector.h"
 #include "ns3/boolean.h"
@@ -16,7 +18,9 @@
 #include "ns3/log.h"
 #include "ns3/mobility-model.h"
 #include "ns3/node.h"
+#include "ns3/nr-epc-helper.h"
 #include "ns3/nr-gnb-net-device.h"
+#include "ns3/nr-helper.h"
 #include "ns3/nr-spectrum-phy.h"
 #include "ns3/nr-spectrum-value-helper.h"
 #include "ns3/nr-ue-net-device.h"
@@ -161,6 +165,13 @@ NrRadioGeoEnvironmentMapHelper::GetTypeId()
                           BooleanValue(false),
                           MakeBooleanAccessor(&NrRadioGeoEnvironmentMapHelper::SetLogGeocentricRem,
                                               &NrRadioGeoEnvironmentMapHelper::GetLogGeocentricRem),
+                          MakeBooleanChecker())
+            .AddAttribute("StopWhenDone",
+                          "If true, Simulator::Stop () will be called as soon as the REM has been "
+                          "generated",
+                          BooleanValue(true),
+                          MakeBooleanAccessor(&NrRadioGeoEnvironmentMapHelper::SetStopWhenDone,
+                                              &NrRadioGeoEnvironmentMapHelper::GetStopWhenDone),
                           MakeBooleanChecker());
     return tid;
 }
@@ -241,6 +252,18 @@ bool
 NrRadioGeoEnvironmentMapHelper::GetLogGeocentricRem() const
 {
     return m_logGeocentricRem;
+}
+
+void
+NrRadioGeoEnvironmentMapHelper::SetStopWhenDone(bool stop)
+{
+    m_stopWhenDone = stop;
+}
+
+bool
+NrRadioGeoEnvironmentMapHelper::GetStopWhenDone() const
+{
+    return m_stopWhenDone;
 }
 
 NrRadioGeoEnvironmentMapHelper::RemMode
@@ -358,10 +381,10 @@ NrRadioGeoEnvironmentMapHelper::ConfigureRtdList(const NetDeviceContainer& rtdDe
 {
     NS_LOG_FUNCTION(this);
 
-    for (NetDeviceContainer::Iterator netDevIt = rtdDevs.Begin(); netDevIt != rtdDevs.End();
-         ++netDevIt)
+    for (auto netDevIt = rtdDevs.Begin(); netDevIt != rtdDevs.End(); ++netDevIt)
     {
         Ptr<NrPhy> rtdPhy = m_rtdDeviceToPhy.find(*netDevIt)->second;
+
         if (rtdPhy->GetSpectrumModel() != m_rrd.spectrumModel)
         {
             if (rtdPhy->GetSpectrumModel()->IsOrthogonal(*m_rrd.spectrumModel))
@@ -485,9 +508,8 @@ NrRadioGeoEnvironmentMapHelper::ConfigurePropagationModelsFactories(const Ptr<co
 }
 
 ObjectFactory
-NrRadioGeoEnvironmentMapHelper::ConfigureObjectFactory(const Ptr<Object>& object) const
+NrRadioGeoEnvironmentMapHelper::ConfigureObjectFactory(const Ptr<Object>& object)
 {
-    NS_LOG_FUNCTION(this);
     ObjectFactory objectFactory;
     TypeId tid = object->GetInstanceTypeId();
     objectFactory.SetTypeId(object->GetInstanceTypeId());
@@ -561,8 +583,7 @@ NrRadioGeoEnvironmentMapHelper::CreateRem(const NetDeviceContainer& rtdNetDev,
 {
     NS_LOG_FUNCTION(this);
 
-    for (NetDeviceContainer::Iterator netDevIt = rtdNetDev.Begin(); netDevIt != rtdNetDev.End();
-         ++netDevIt)
+    for (auto netDevIt = rtdNetDev.Begin(); netDevIt != rtdNetDev.End(); ++netDevIt)
     {
         Ptr<NrGnbNetDevice> gnbRtdNetDevice = DynamicCast<NrGnbNetDevice>(*netDevIt);
         Ptr<NrUeNetDevice> ueRtdNetDevice = DynamicCast<NrUeNetDevice>(*netDevIt);
@@ -630,20 +651,24 @@ NrRadioGeoEnvironmentMapHelper::SaveAntennasWithUserDefinedBeams(
     auto rrdAntennaCopy = ConfigureObjectFactory(originalRrdAntenna).Create<UniformPlanarArray>();
 
     // Copy BF vector if valid (snapshot)
-    rrdAntennaCopy->SetBeamformingVector(originalRrdAntenna->GetBeamformingVector());
+    if (originalRrdAntenna->IsBfVectorValid())
+    {
+        rrdAntennaCopy->SetBeamformingVector(originalRrdAntenna->GetBeamformingVector());
+    }
     m_deviceToAntenna.insert(std::make_pair(rrdDevice, rrdAntennaCopy));
 
     // RTDs
-    for (NetDeviceContainer::Iterator rtdNetDevIt = rtdNetDev.Begin();
-         rtdNetDevIt != rtdNetDev.End();
-         ++rtdNetDevIt)
+    for (auto rtdNetDevIt = rtdNetDev.Begin(); rtdNetDevIt != rtdNetDev.End(); ++rtdNetDevIt)
     {
         Ptr<NrPhy> rtdPhy = m_rtdDeviceToPhy.find(*rtdNetDevIt)->second;
         auto originalRtdAntenna =
             rtdPhy->GetSpectrumPhy()->GetAntenna()->GetObject<UniformPlanarArray>();
         auto rtdAntennaCopy =
             ConfigureObjectFactory(originalRtdAntenna).Create<UniformPlanarArray>();
-        rtdAntennaCopy->SetBeamformingVector(originalRtdAntenna->GetBeamformingVector());
+        if (originalRtdAntenna->IsBfVectorValid())
+        {
+            rtdAntennaCopy->SetBeamformingVector(originalRtdAntenna->GetBeamformingVector());
+        }
 
         m_deviceToAntenna.insert(std::make_pair(*rtdNetDevIt, rtdAntennaCopy));
     }
@@ -736,22 +761,41 @@ void
 NrRadioGeoEnvironmentMapHelper::ConfigureQuasiOmniBfv(RemDevice& device)
 {
     NS_LOG_FUNCTION(this);
+    Ptr<UniformPlanarArray> upa = DynamicCast<UniformPlanarArray>(device.antenna);
+    if (!upa)
+    {
+        return;
+    }
     // configure beam on rrd antenna to be quasi-omni
     UintegerValue numRows;
     UintegerValue numColumns;
-    device.antenna->GetAttribute("NumRows", numRows);
-    device.antenna->GetAttribute("NumColumns", numColumns);
+    upa->GetAttribute("NumRows", numRows);
+    upa->GetAttribute("NumColumns", numColumns);
     // configure RRD antenna to have quasi omni beamforming vector
-    device.antenna->SetBeamformingVector(CreateQuasiOmniBfv(device.antenna));
+    device.antenna->SetBeamformingVector(CreateQuasiOmniBfv(upa));
 }
 
 void
 NrRadioGeoEnvironmentMapHelper::ConfigureDirectPathBfv(RemDevice& device,
                                                        const RemDevice& otherDevice,
-                                                       const Ptr<const UniformPlanarArray>& antenna)
+                                                       const Ptr<const PhasedArrayModel>& antenna)
 {
     NS_LOG_FUNCTION(this);
-    device.antenna->SetBeamformingVector(CreateDirectPathBfv(device.mob, otherDevice.mob, antenna));
+    Ptr<const UniformPlanarArray> upa = DynamicCast<const UniformPlanarArray>(antenna);
+    if (upa)
+    {
+        device.antenna->SetBeamformingVector(CreateDirectPathBfv(device.mob, otherDevice.mob, upa));
+    }
+    else
+    {
+        uint16_t size = antenna->GetNumElems();
+        PhasedArrayModel::ComplexVector vec(size);
+        for (uint16_t i = 0; i < size; ++i)
+        {
+            vec[i] = 1.0;
+        }
+        device.antenna->SetBeamformingVector(vec);
+    }
 }
 
 Ptr<SpectrumValue>
@@ -786,8 +830,20 @@ NrRadioGeoEnvironmentMapHelper::CalcRxPsdValue(RemDevice& device, RemDevice& oth
         NS_LOG_LOGIC("Converting TXPSD of RTD device " << device.spectrumModel->GetUid() << " --> "
                                                        << otherDevice.spectrumModel->GetUid());
 
-        SpectrumConverter converter(device.spectrumModel, otherDevice.spectrumModel);
-        convertedTxPsd = converter.Convert(txPsd);
+        std::pair<uint32_t, uint32_t> pairKey =
+            std::make_pair(device.spectrumModel->GetUid(), otherDevice.spectrumModel->GetUid());
+        Ptr<SpectrumConverter> converter;
+        auto it = m_spectrumConverterCache.find(pairKey);
+        if (it != m_spectrumConverterCache.end())
+        {
+            converter = it->second;
+        }
+        else
+        {
+            converter = Create<SpectrumConverter>(device.spectrumModel, otherDevice.spectrumModel);
+            m_spectrumConverterCache[pairKey] = converter;
+        }
+        convertedTxPsd = converter->Convert(txPsd);
     }
 
     // Copy TX PSD to RX PSD, they are now equal rxPsd == txPsd
@@ -797,13 +853,15 @@ NrRadioGeoEnvironmentMapHelper::CalcRxPsdValue(RemDevice& device, RemDevice& oth
         tempPropModels.remPropagationLossModelCopy->CalcRxPower(0, device.mob, otherDevice.mob);
     double pathGainLinear = DbToRatio(pathLossDb);
 
-    NS_LOG_DEBUG("Tx power in dBm:" << WToDbm(Integral(*convertedTxPsd)));
+    double txDbm = WToDbm(Integral(*convertedTxPsd));
+    NS_LOG_DEBUG("Tx power in dBm:" << txDbm);
     NS_LOG_DEBUG("PathlosDb:" << pathLossDb);
 
     // Apply now calculated pathloss to rxPsd, now rxPsd < txPsd because we had some losses
     *(rxParams->psd) *= pathGainLinear;
 
-    NS_LOG_DEBUG("RX power in dBm after pathloss:" << WToDbm(Integral(*(rxParams->psd))));
+    double rxDbmAfterPathloss = WToDbm(Integral(*(rxParams->psd)));
+    NS_LOG_DEBUG("RX power in dBm after pathloss:" << rxDbmAfterPathloss);
 
     // Now we call spectrum model, which in this keys add a beamforming gain
     rxParams =
@@ -813,7 +871,37 @@ NrRadioGeoEnvironmentMapHelper::CalcRxPsdValue(RemDevice& device, RemDevice& oth
                                                                               device.antenna,
                                                                               otherDevice.antenna);
 
-    NS_LOG_DEBUG("RX power in dBm after fading: " << WToDbm(Integral(*(rxParams->psd))));
+    double rxDbmAfterFading = WToDbm(Integral(*(rxParams->psd)));
+    NS_LOG_DEBUG("RX power in dBm after fading: " << rxDbmAfterFading);
+
+#ifdef SINR_RADIO_MAP_PRINT_DEBUG
+    if (device.node && otherDevice.node)
+    {
+        std::cout << "Link Budget [Tx " << device.node->GetId() << " -> Rx "
+                  << otherDevice.node->GetId() << "]:\n"
+                  << "  Raw Configured TxPower=" << device.txPower << "dBm\n"
+                  << "  Effective TxPower (after spectrum conversion to Rx bandwidth)=" << txDbm
+                  << "dBm\n"
+                  << "  Tx Bandwidth="
+                  << (device.spectrumModel->GetNumBands() > 0
+                          ? device.spectrumModel->GetNumBands() *
+                                (device.spectrumModel->Begin()->fh -
+                                 device.spectrumModel->Begin()->fl)
+                          : 0)
+                  << " Hz\n"
+                  << "  Rx Bandwidth="
+                  << (otherDevice.spectrumModel->GetNumBands() > 0
+                          ? otherDevice.spectrumModel->GetNumBands() *
+                                (otherDevice.spectrumModel->Begin()->fh -
+                                 otherDevice.spectrumModel->Begin()->fl)
+                          : 0)
+                  << " Hz\n"
+                  << "  PathGain=" << pathLossDb << "dB\n"
+                  << "  Antenna/FadingGain=" << (rxDbmAfterFading - rxDbmAfterPathloss) << "dB\n"
+                  << "  RxPower(Final)=" << rxDbmAfterFading << "dBm\n"
+                  << std::endl;
+    }
+#endif
 
     return rxParams->psd;
 }
@@ -864,7 +952,9 @@ NrRadioGeoEnvironmentMapHelper::SetInterferers(const NetDeviceContainer& interfe
     {
         Ptr<NetDevice> dev = *it;
         if (!dev)
+        {
             continue;
+        }
 
         Ptr<NrPhy> phy = nullptr;
 
@@ -876,14 +966,16 @@ NrRadioGeoEnvironmentMapHelper::SetInterferers(const NetDeviceContainer& interfe
         else
         {
             Ptr<NrUeNetDevice> ue = DynamicCast<NrUeNetDevice>(dev);
-            if (ue)
+            if (!ue)
             {
                 phy = ue->GetPhy(bwpId);
             }
         }
 
         if (!phy)
+        {
             continue;
+        }
 
         RemDevice remDev;
         remDev.node = dev->GetNode();
@@ -896,8 +988,7 @@ NrRadioGeoEnvironmentMapHelper::SetInterferers(const NetDeviceContainer& interfe
         {
             // COPY the antenna so we can modify beamforming without affecting the live device
             remDev.antenna =
-                ConfigureObjectFactory(spectrumPhy->GetAntenna()->GetObject<UniformPlanarArray>())
-                    .Create<UniformPlanarArray>();
+                ConfigureObjectFactory(spectrumPhy->GetAntenna()).Create<PhasedArrayModel>();
         }
 
         if (remDev.mob)
@@ -928,6 +1019,11 @@ NrRadioGeoEnvironmentMapHelper::GetSinr(Ptr<NetDevice> ueDevice,
     Ptr<NrPhy> uePhy = ueNrDevice->GetPhy(bwpId);
     Ptr<NrPhy> gnbPhy = gnbNrDevice->GetPhy(bwpId);
 
+    if (!uePhy || !gnbPhy)
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+
     // Ensure Propagation Models are configured (using gNB PHY mostly for factory config)
     if (!m_propagationLossModel)
     {
@@ -945,19 +1041,15 @@ NrRadioGeoEnvironmentMapHelper::GetSinr(Ptr<NetDevice> ueDevice,
         rxDevice.node = ueDevice->GetNode();
         rxDevice.mob = rxDevice.node->GetObject<GeocentricMobilityModel>();
         rxDevice.spectrumModel = uePhy->GetSpectrumModel();
-        rxDevice.antenna =
-            ConfigureObjectFactory(
-                uePhy->GetSpectrumPhy()->GetAntenna()->GetObject<UniformPlanarArray>())
-                .Create<UniformPlanarArray>();
+        rxDevice.antenna = ConfigureObjectFactory(uePhy->GetSpectrumPhy()->GetAntenna())
+                               .Create<PhasedArrayModel>();
 
         // Transmitter (gNB)
         txDevice.node = gnbDevice->GetNode();
         txDevice.mob = txDevice.node->GetObject<GeocentricMobilityModel>();
         txDevice.spectrumModel = gnbPhy->GetSpectrumModel();
-        txDevice.antenna =
-            ConfigureObjectFactory(
-                gnbPhy->GetSpectrumPhy()->GetAntenna()->GetObject<UniformPlanarArray>())
-                .Create<UniformPlanarArray>();
+        txDevice.antenna = ConfigureObjectFactory(gnbPhy->GetSpectrumPhy()->GetAntenna())
+                               .Create<PhasedArrayModel>();
         txDevice.txPower = gnbPhy->GetTxPower();
 
         // Prepare Noise (at Rx: UE)
@@ -975,19 +1067,15 @@ NrRadioGeoEnvironmentMapHelper::GetSinr(Ptr<NetDevice> ueDevice,
         rxDevice.node = gnbDevice->GetNode();
         rxDevice.mob = rxDevice.node->GetObject<GeocentricMobilityModel>();
         rxDevice.spectrumModel = gnbPhy->GetSpectrumModel();
-        rxDevice.antenna =
-            ConfigureObjectFactory(
-                gnbPhy->GetSpectrumPhy()->GetAntenna()->GetObject<UniformPlanarArray>())
-                .Create<UniformPlanarArray>();
+        rxDevice.antenna = ConfigureObjectFactory(gnbPhy->GetSpectrumPhy()->GetAntenna())
+                               .Create<PhasedArrayModel>();
 
         // Transmitter (UE)
         txDevice.node = ueDevice->GetNode();
         txDevice.mob = txDevice.node->GetObject<GeocentricMobilityModel>();
         txDevice.spectrumModel = uePhy->GetSpectrumModel();
-        txDevice.antenna =
-            ConfigureObjectFactory(
-                uePhy->GetSpectrumPhy()->GetAntenna()->GetObject<UniformPlanarArray>())
-                .Create<UniformPlanarArray>();
+        txDevice.antenna = ConfigureObjectFactory(uePhy->GetSpectrumPhy()->GetAntenna())
+                               .Create<PhasedArrayModel>();
         txDevice.txPower = uePhy->GetTxPower();
 
         // Prepare Noise (at Rx: gNB)
@@ -1023,6 +1111,103 @@ NrRadioGeoEnvironmentMapHelper::GetSinr(Ptr<NetDevice> ueDevice,
     }
 
     return CalculateSinr(usefulSignal, interferenceSignals);
+}
+
+double
+NrRadioGeoEnvironmentMapHelper::GetSnr(Ptr<NetDevice> ueDevice,
+                                       Ptr<NetDevice> gnbDevice,
+                                       uint8_t bwpId,
+                                       bool isDl)
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<NrUeNetDevice> ueNrDevice = DynamicCast<NrUeNetDevice>(ueDevice);
+    Ptr<NrGnbNetDevice> gnbNrDevice = DynamicCast<NrGnbNetDevice>(gnbDevice);
+
+    if (!ueNrDevice || !gnbNrDevice)
+    {
+        NS_FATAL_ERROR("GetSnr expects an NrUeNetDevice and an NrGnbNetDevice.");
+    }
+
+    Ptr<NrPhy> uePhy = ueNrDevice->GetPhy(bwpId);
+    Ptr<NrPhy> gnbPhy = gnbNrDevice->GetPhy(bwpId);
+
+    if (!uePhy || !gnbPhy)
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+
+    // Ensure Propagation Models are configured (using gNB PHY mostly for factory config)
+    if (!m_propagationLossModel)
+    {
+        ConfigurePropagationModelsFactories(gnbPhy);
+    }
+
+    // Configure Devices based on Direction
+    RemDevice rxDevice;
+    RemDevice txDevice;
+
+    if (isDl)
+    {
+        // DL: Rx = UE, Tx = gNB
+        // Receiver (UE)
+        rxDevice.node = ueDevice->GetNode();
+        rxDevice.mob = rxDevice.node->GetObject<GeocentricMobilityModel>();
+        rxDevice.spectrumModel = uePhy->GetSpectrumModel();
+        rxDevice.antenna = ConfigureObjectFactory(uePhy->GetSpectrumPhy()->GetAntenna())
+                               .Create<PhasedArrayModel>();
+
+        // Transmitter (gNB)
+        txDevice.node = gnbDevice->GetNode();
+        txDevice.mob = txDevice.node->GetObject<GeocentricMobilityModel>();
+        txDevice.spectrumModel = gnbPhy->GetSpectrumModel();
+        txDevice.antenna = ConfigureObjectFactory(gnbPhy->GetSpectrumPhy()->GetAntenna())
+                               .Create<PhasedArrayModel>();
+        txDevice.txPower = gnbPhy->GetTxPower();
+
+        // Prepare Noise (at Rx: UE)
+        if (!m_noisePsd)
+        {
+            m_noisePsd =
+                NrSpectrumValueHelper::CreateNoisePowerSpectralDensity(uePhy->GetNoiseFigure(),
+                                                                       rxDevice.spectrumModel);
+        }
+    }
+    else
+    {
+        // UL: Rx = gNB, Tx = UE
+        // Receiver (gNB)
+        rxDevice.node = gnbDevice->GetNode();
+        rxDevice.mob = rxDevice.node->GetObject<GeocentricMobilityModel>();
+        rxDevice.spectrumModel = gnbPhy->GetSpectrumModel();
+        rxDevice.antenna = ConfigureObjectFactory(gnbPhy->GetSpectrumPhy()->GetAntenna())
+                               .Create<PhasedArrayModel>();
+
+        // Transmitter (UE)
+        txDevice.node = ueDevice->GetNode();
+        txDevice.mob = txDevice.node->GetObject<GeocentricMobilityModel>();
+        txDevice.spectrumModel = uePhy->GetSpectrumModel();
+        txDevice.antenna = ConfigureObjectFactory(uePhy->GetSpectrumPhy()->GetAntenna())
+                               .Create<PhasedArrayModel>();
+        txDevice.txPower = uePhy->GetTxPower();
+
+        // Prepare Noise (at Rx: gNB)
+        if (!m_noisePsd)
+        {
+            m_noisePsd =
+                NrSpectrumValueHelper::CreateNoisePowerSpectralDensity(gnbPhy->GetNoiseFigure(),
+                                                                       rxDevice.spectrumModel);
+        }
+    }
+
+    // Configure Ideal Beamforming (Direct Path) for the active link
+    ConfigureDirectPathBfv(txDevice, rxDevice, txDevice.antenna);
+    ConfigureDirectPathBfv(rxDevice, txDevice, rxDevice.antenna);
+
+    // Calculate Signal
+    Ptr<SpectrumValue> usefulSignal = CalcRxPsdValue(txDevice, rxDevice);
+
+    return CalculateSnr(usefulSignal);
 }
 
 double
@@ -1626,7 +1811,10 @@ void
 NrRadioGeoEnvironmentMapHelper::Finalize()
 {
     NS_LOG_FUNCTION(this);
-    Simulator::Stop();
+    if (m_stopWhenDone)
+    {
+        Simulator::Stop();
+    }
 }
 
 void

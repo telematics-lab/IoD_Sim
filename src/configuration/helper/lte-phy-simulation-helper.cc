@@ -45,15 +45,26 @@ class LtePhySimulationHelperPriv
     }
 };
 
+NS_OBJECT_ENSURE_REGISTERED(LtePhySimulationHelper);
+
+TypeId
+LtePhySimulationHelper::GetTypeId(void)
+{
+    static TypeId tid = TypeId("ns3::LtePhySimulationHelper")
+                            .SetParent<Object>()
+                            .SetGroupName("IoDSim");
+    return tid;
+}
+
 LtePhySimulationHelper::LtePhySimulationHelper(const size_t stackId)
     : m_lte{CreateObject<LteHelper>()},
       m_epc{CreateObjectWithAttributes<PointToPointEpcHelper>(
           "S1uLinkEnablePcap",
-          BooleanValue(CONFIGURATOR->GetLogOnFile()),
+          BooleanValue(CONFIGURATOR->GetPcapLog()),
           "S1uLinkPcapPrefix",
           StringValue(LtePhySimulationHelperPriv::GetS1uLinkPcapPrefix(stackId)),
           "X2LinkEnablePcap",
-          BooleanValue(CONFIGURATOR->GetLogOnFile()),
+          BooleanValue(CONFIGURATOR->GetPcapLog()),
           "X2LinkPcapPrefix",
           StringValue(LtePhySimulationHelperPriv::GetX2LinkPcapPrefix(stackId)))}
 {

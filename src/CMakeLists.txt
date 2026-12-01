@@ -10,8 +10,39 @@ find_package(LibArchive REQUIRED)
 
 
 include_directories(${LIBXML2_INCLUDE_DIR})
-include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/json-interface)
+# rapidyyjson provides the RapidJSON 1.1.0 API on top of yyjson. Only its
+# headers are used, so the checkout is populated without configuring its CMake
+# project: SOURCE_SUBDIR names a directory that holds no CMakeLists.txt, which
+# makes FetchContent skip the add_subdirectory() step. Bump GIT_TAG to update
+# the library.
+#
+# Its rapidyyjson::rapidyyjson INTERFACE target is deliberately left out of the
+# build: ns-3 recompiles every module as an OBJECT library for the static and
+# monolib builds and copies only the directory-level INCLUDE_DIRECTORIES onto
+# it, so an include path carried by a target usage requirement never reaches
+# that compilation. The include directory is therefore declared here, like
+# libxml2's above, and yyjson is linked as a plain library path (see below).
+include(FetchContent)
+FetchContent_Declare(
+  rapidyyjson
+  GIT_REPOSITORY https://github.com/domysh/rapidyyjson.git
+  GIT_TAG a3c436f726c34319a9a8102e51e1190963c8f551
+  SOURCE_SUBDIR headers-only-no-cmake-project
+)
+FetchContent_MakeAvailable(rapidyyjson)
+
+include_directories(${rapidyyjson_SOURCE_DIR}/include)
+
+# iodsim's own public headers include <rapidyyjson/...>, so install them too.
+install(DIRECTORY ${rapidyyjson_SOURCE_DIR}/include/rapidyyjson
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 include_directories(${LibArchive_INCLUDE_DIRS})
+
+option(ENABLE_CLI_COMMANDS "Enable execution of CLI commands from the simulation code" ON)
+
+if(ENABLE_CLI_COMMANDS)
+    add_compile_definitions(ENABLE_CLI_COMMANDS)
+endif()
 
 set(source_files
   application/drone-client-application.cc
@@ -55,7 +86,7 @@ set(source_files
   configuration/entity-configuration.cc
   configuration/ipv4-network-layer-configuration.cc
   configuration/lte-bearer-configuration.cc
-  configuration/nr-bearer-configuration.cc
+  configuration/nr-qos-flow-configuration.cc
   configuration/lte-netdevice-configuration.cc
   configuration/nr-netdevice-configuration.cc
   configuration/lte-phy-layer-configuration.cc
@@ -83,6 +114,7 @@ set(source_files
   helper/debug-helper.h
   helper/three-dimensional-rem-helper.cc
   helper/nr-radio-geo-environment-map-helper.cc
+  helper/nr-sinr-distance-handover-algorithm.cc
   irs/patch-configurator/defined-patch-configurator.cc
   irs/patch-configurator/patch-configurator.cc
   irs/serving-configurator/defined-serving-configurator.cc
@@ -136,6 +168,13 @@ set(source_files
   world/interest-region.cc
   mobility/trace-reader.cc
   mobility/trace-based-mobility-model.cc
+  scenario-core.cc 
+  scenario-phy.cc 
+  scenario-mac.cc 
+  scenario-network.cc 
+  scenario-entities.cc 
+  scenario-mobility.cc 
+  scenario-link.cc
 )
 
 set(header_files
@@ -180,7 +219,7 @@ set(header_files
   configuration/entity-configuration.h
   configuration/ipv4-network-layer-configuration.h
   configuration/lte-bearer-configuration.h
-  configuration/nr-bearer-configuration.h
+  configuration/nr-qos-flow-configuration.h
   configuration/lte-netdevice-configuration.h
   configuration/nr-netdevice-configuration.h
   configuration/lte-phy-layer-configuration.h
@@ -266,6 +305,8 @@ set(header_files
 )
 
 
+set(STATIC_DEPS "")
+
 if(NS3_STATIC)
     set(CMAKE_FIND_LIBRARY_SUFFIXES .a ${CMAKE_FIND_LIBRARY_SUFFIXES})
 
@@ -288,7 +329,16 @@ if(NS3_STATIC)
         ${XXHASH_LIBRARY}
     )
 endif()
+
+# yyjson is the library rapidyyjson is built on. It is looked up here, after the
+# block above has put .a first in CMAKE_FIND_LIBRARY_SUFFIXES, so that a static
+# build links libyyjson.a rather than the shared library. A plain path is also
+# what ns-3 expects in this list: when NS3_STATIC is on it rewrites every
+# non-ns-3 dependency from its shared to its static flavor, a step that only
+# copes with library paths.
+find_path(YYJSON_INCLUDE_DIR NAMES yyjson.h REQUIRED)
 find_library(YYJSON_LIBRARY NAMES yyjson REQUIRED)
+include_directories(${YYJSON_INCLUDE_DIR})
 
 
 build_lib(
@@ -303,6 +353,7 @@ build_lib(
                     ${libmobility}
                     ${libnr}
                     ${libleo}
+                    ${libenergy}
                     ${LibArchive_LIBRARIES}
                     ${ZLIB_LIBRARIES}
                     ${LIBXML2_LIBRARIES}
@@ -312,7 +363,7 @@ build_lib(
 
 build_exec(
   EXECNAME scenario
-  SOURCE_FILES main.cc
+  SOURCE_FILES main.cc 
   LIBRARIES_TO_LINK ${libiodsim}
                     ${libcore}
                     ${libapplications}

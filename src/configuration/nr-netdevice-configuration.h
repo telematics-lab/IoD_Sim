@@ -19,7 +19,7 @@
 #define NR_NETDEVICE_CONFIGURATION_H
 
 #include "netdevice-configuration.h"
-#include "nr-bearer-configuration.h"
+#include "nr-qos-flow-configuration.h"
 
 #include <ns3/model-configuration.h>
 
@@ -40,6 +40,18 @@ struct NrPhyProperty
     std::optional<uint32_t> bwpId;
 };
 
+struct X2NeighborConfiguration
+{
+    std::string key;
+    uint32_t index;
+};
+
+struct ChannelBandFilter
+{
+    std::optional<uint32_t> ccId;
+    std::optional<uint32_t> bwpId;
+};
+
 /**
  * Data class to recnognize and configure an NR Network Device for an entity to be simulated.
  */
@@ -57,12 +69,25 @@ class NrNetdeviceConfiguration : public NetdeviceConfiguration
      */
     NrNetdeviceConfiguration(const std::string type,
                              const std::string rawRole,
-                             const std::vector<NrBearerConfiguration> bearers,
+                             const std::vector<NrQosFlowConfiguration> qosFlows,
                              const std::vector<NrPhyProperty> phyProperties,
                              const std::optional<uint32_t> networkLayerId,
-                             const std::optional<ModelConfiguration> antennaModel);
+                             const std::vector<AntennaModelConfiguration>& antennaModels,
+                             const std::vector<OutputLinkConfiguration>& outputLinks = {},
+                             const std::vector<DirectivityConfiguration>& directivity =
+                                 std::vector<DirectivityConfiguration>(),
+                             const uint32_t channelId = 0,
+                             const std::vector<ChannelBandFilter> channelBands = {},
+                             const std::vector<NrPhyProperty> rrcProperties = {},
+                             const std::vector<X2NeighborConfiguration> x2Neighbors = {});
     /** Default destructor */
     ~NrNetdeviceConfiguration();
+
+    /**
+     * Get the type ID.
+     * \return the object TypeId
+     */
+    static TypeId GetTypeId();
 
     /**
      * \return The role of the Network Device in the NR network.
@@ -71,14 +96,30 @@ class NrNetdeviceConfiguration : public NetdeviceConfiguration
     /**
      * \return The bearers configuration for the Network Device.
      */
-    const std::vector<NrBearerConfiguration> GetBearers() const;
+    const std::vector<NrQosFlowConfiguration> GetQosFlows() const;
     /** \return The phy properties configuration for the Network Device. */
     const std::vector<NrPhyProperty> GetPhyProperties() const;
+    /** \return The rrc properties configuration for the Network Device. */
+    const std::vector<NrPhyProperty> GetRrcProperties() const;
+    /** \return The output links configuration for the Network Device. */
+    const std::vector<OutputLinkConfiguration> GetOutputLinks() const;
+    /** \return The X2 neighbors configuration for the Network Device. */
+    const std::vector<X2NeighborConfiguration> GetX2Neighbors() const;
+
+    /** \return The channel ID for the Network Device. */
+    const uint32_t GetChannelId() const;
+    /** \return The channel bands filters for the Network Device. */
+    const std::vector<ChannelBandFilter> GetChannelBands() const;
 
   private:
     const NrRole m_role;
-    const std::vector<NrBearerConfiguration> m_bearers;
+    const std::vector<NrQosFlowConfiguration> m_qosFlows;
     const std::vector<NrPhyProperty> m_phyProperties;
+    const std::vector<NrPhyProperty> m_rrcProperties;
+    const std::vector<OutputLinkConfiguration> m_outputLinks;
+    const std::vector<X2NeighborConfiguration> m_x2Neighbors;
+    const uint32_t m_channelId;
+    const std::vector<ChannelBandFilter> m_channelBands;
 };
 
 } // namespace ns3

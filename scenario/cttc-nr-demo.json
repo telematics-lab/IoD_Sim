@@ -51,12 +51,11 @@
         }
       },
       "attachMethod": "closest",
-      "bands": [
+      "channels": [
         {
           "scenario": "UMi",
           "conditionModel": "Default",
           "propagationModel": "ThreeGpp",
-          "contiguousCc": true,
           "pathlossAttributes": [
             {
               "name": "ShadowingEnabled",
@@ -69,36 +68,22 @@
               "value": "0ms"
             }
           ],
-          "frequencyBands": [
+          "bands": [
             {
-              "centralFrequency": 28e9,
-              "bandwidth": 50e6,
-              "numComponentCarriers": 1
-            }
-          ]
-        },
-        {
-          "scenario": "UMi",
-          "conditionModel": "Default",
-          "propagationModel": "ThreeGpp",
-          "contiguousCc": true,
-          "pathlossAttributes": [
+              "type": "contiguous",
+              "carrier": {
+                "centralFrequency": 28e9,
+                "bandwidth": 50e6,
+                "numComponentCarriers": 1
+              }
+            },
             {
-              "name": "ShadowingEnabled",
-              "value": false
-            }
-          ],
-          "channelConditionAttributes": [
-            {
-              "name": "UpdatePeriod",
-              "value": "0ms"
-            }
-          ],
-          "frequencyBands": [
-            {
-              "centralFrequency": 28.2e9,
-              "bandwidth": 50e6,
-              "numComponentCarriers": 1
+              "type": "contiguous",
+              "carrier": {
+                "centralFrequency": 28.2e9,
+                "bandwidth": 50e6,
+                "numComponentCarriers": 1
+              }
             }
           ]
         }

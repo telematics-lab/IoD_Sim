@@ -4,6 +4,7 @@ This document describes all configurable options in simulations using the leo an
 
 ## Index
 1. [Global Configuration](#global-configuration)
+  - [`logOnFile`](#logonfile), [`pcapLog`](#pcaplog) and [`logComponents`](#logcomponents)
 2. [World Configuration](#world-configuration)
 3. [NR Configuration](#nr-configuration)
   - [NR Band Configurations](#nr-band-configurations)
@@ -17,6 +18,112 @@ This document describes all configurable options in simulations using the leo an
 ---
 
 ## Global Configuration
+
+### `resultsPath` or `resultPath`
+**Type:** `string`
+**Description:** Path where simulation results and logs will be saved. You must specify exactly one of these two options:
+- `resultsPath`: Saves results in a dynamically generated subfolder inside the specified path, formatted as `<scenario_name>-<date>-<time>`.
+- `resultPath`: Saves results *exactly* in the specified directory, without generating a subfolder.
+
+**Example:**
+```json
+{
+  "resultsPath": "../results/"
+}
+```
+
+### `logOnFile`
+**Type:** `boolean` — **Default:** `true`
+
+**Description:** Enables the textual and structured output of a run: the XML report, the
+NR/LTE statistic traces (`Nr*MacStats.txt`, `Nr*RlcStats.txt`, `RxPacketTrace.txt`, ...), the
+IPv4 routing table dump, and the redirection of `NS_LOG` output into `scenario.log`. These are
+the files the scripts in `analysis/` read, and they are small, so it is on by default.
+
+Note that it also redirects `std::clog`: with `logOnFile` enabled `NS_LOG` output goes to
+`<resultPath>/scenario.log`, and with it disabled it goes to standard output. It never goes to
+standard error. Disabling it also disables `NrHelper::EnableTraces()`, so a run without it
+produces no NR statistic file at all.
+
+**Example:**
+```json
+{
+  "logOnFile": true
+}
+```
+
+### `pcapLog`
+**Type:** `boolean` — **Default:** `false`
+
+**Description:** Enables per-packet captures: the `.pcap` files and the equivalent ASCII `.tr`
+dumps of the internet backbone CSMA links, the WiFi PHY captures, and the LTE S1-U/X2 link
+captures.
+
+It deliberately does *not* cover the NR EPC captures, which stay behind the separate
+per-layer `phyLayer[].enablePcap` key: those open one file per S1-U and X2 link, and on a
+`fullMeshX2Links` topology that means hundreds of simultaneously open files, which aborts the
+run. Enable that one only on small topologies.
+
+These files are orders of magnitude larger than everything else a run produces: on the 50-UE
+`leo-nr-congestion-50users` scenario they amount to roughly 3.9 GB out of the ~4.5 GB a run
+writes, so turning them off removes about 82% of the output. The saving is in disk space and
+I/O rather than CPU — these scenarios are simulation-bound, so do not expect a large speedup —
+which is why they are opt-in and fully independent from `logOnFile`.
+
+Enable it when you need the pcap-based scripts in `analysis/` (`pcap-get_pdr.py`,
+`pcap-throughput_per_drone.py`, `pcap-get_udp.sh`, ...); leave it off otherwise.
+
+**Example:**
+```json
+{
+  "pcapLog": true
+}
+```
+
+### `logComponents`
+**Type:** `array[string]` — **Default:** `[]`
+
+**Description:** ns-3 log components to enable, at `LOG_ALL`, for the run. Their output goes
+wherever `logOnFile` sends it (`scenario.log` or standard output).
+
+Be careful with per-packet components — `NrSpectrumPhy`, `NrEesmErrorModel`,
+`ThreeGppSpectrumPropagationLossModel`, `UdpL4Protocol`, `PacketSink`, `NrPdcp` — as they log
+once per transmission and dominate everything else a run produces. On the 30 s single-UE
+`leo-nr-isl-link` scenario, a list containing those three produced a **3.5 GB** `scenario.log`;
+reducing the list to `["Scenario"]` brought it to **4 KB**, and the whole run output from
+3.5 GB to 3.2 MB.
+
+`Scenario` alone is IoD_Sim's own high-level narrative (configuration steps, entity setup) and
+costs nothing, so it is a good default to keep. Enable the per-packet components only for a
+targeted debugging run, on a short duration.
+
+**Example:**
+```json
+{
+  "logComponents": ["Scenario"]
+}
+```
+
+### `internetBackbone`
+**Type:** `object`
+**Description:** Configuration of the simulated internet backbone that connects remotes and network gateways.
+
+| Parameter | Type | Description | Default |
+|-----------|------|-------------|---------|
+| `dataRate` | string | The DataRate of the CSMA link used for the backbone. | `"100Gbps"` |
+| `delay` | string | The delay of the CSMA link used for the backbone. | `"0ms"` |
+| `ipv4Base` | string | The base IPv4 address for the backbone network. | `"200.0.0.0"` |
+| `ipv4Mask` | string | The network mask for the backbone IPv4 network. | `"255.0.0.0"` |
+
+**Example:**
+```json
+"internetBackbone": {
+  "dataRate": "100Gbps",
+  "delay": "0ms",
+  "ipv4Base": "200.0.0.0",
+  "ipv4Mask": "255.0.0.0"
+}
+```
 
 ### `staticNs3Config`
 **Type:** `array[object]`
@@ -54,6 +161,15 @@ Furthermore, we can specify the precision of the mobility models, setting the po
 ```
 
 In this example, we set the frequency to 1 second in the LEO orbital mobility models and in the constant velocity mobility models used by ground vehicles.
+
+For Multibeam Scenarios created by adding more gNB devices on the same node, for simulating different frequencies between beams on the same satellite, same-node interference can be disabled by setting the following parameter:
+
+```json
+{
+  "name": "ns3::NrSpectrumPhy::SameNodeInterference",
+  "value": false
+}
+```
 
 ## World Configuration
 
@@ -93,33 +209,135 @@ In the `phyLayer` settings, we can configure a physical layer of type `nr` which
 
 ### `attachMethod`
 **Type:** `string`
-**Options:** `closest`, `max-rsrp`, `none`
+**Options:** `closest`, `max-rsrp`, `sinr-distance-dynamic`, `none`
 **Default:** `max-rsrp`
 **Description:** Method used to attach UEs to gNBs.
 - `closest`: Attaches the UE to the geographically closest gNB.
 - `max-rsrp`: Attaches the UE to the gNB with the strongest signal (RSRP).
+- `sinr-distance-dynamic`: Dynamically attaches the UE in the background to the first gNB that satisfies the minimum SINR requirements for the distance, checking every second. It relies on the `DistanceSinrTable` parameter defined in the handover configuration. `NrSinrDistanceHandoverAlgorithm` should be used.
 - `none`: Does not perform attachment.
 
-### `bands`
-**Description:** Array of frequency bands available for communication.
+Whatever the method, a UE device is only offered the gNBs it can hear: those transmitting on its own spectrum channel (`channelId`, `channelBands`). This matters as soon as one NR layer carries more than one channel, e.g. a satellite network and a terrestrial one: without it, `closest` would attach a terrestrial UE to the nearest satellite, and `max-rsrp` would configure it with another network's numerology. A UE channel that no gNB transmits on is a fatal error.
 
-## NR Band Configurations
+### `initialAssociation`
+**Optional**
+**Type:** `object`
+**Description:** Beam sweep of the `max-rsrp` initial access. For each candidate cell, the UE estimates the RSRP of every Kronecker beam of the gNB panel built from one row angle and one column angle, and camps on the cell with the best one. NR's default sweep is a 2x2 grid (`[0, 90]` each way), which is too coarse for sector panels: a UE that falls between beams can rank a back lobe above the sector facing it.
 
-We have the possibility to configure various NR bands with different scenarios, propagation models, and frequencies.
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `rowAngles` | array[double] | `[0, 90]` | Elevation beams, in degrees, 90 being the panel broadside. |
+| `columnAngles` | array[double] | `[0, 90]` | Azimuth beams, in degrees, 90 being the panel broadside. |
+| `handoffMargin` | double | `0` | Cells within this many dB of the best one are drawn at random. |
 
-In particular, for the single band, we have the following configurable parameters:
+**Example** (15 deg steps over +/-60 deg in azimuth, 10 deg over +/-20 deg in elevation):
+```json
+"attachMethod": "max-rsrp",
+"initialAssociation": {
+  "columnAngles": [30, 45, 60, 75, 90, 105, 120, 135, 150],
+  "rowAngles": [70, 80, 90, 100, 110]
+}
+```
 
-### `bands[i].scenario`
+### `advancedOptions`
+**Optional**
+**Type:** `object`
+**Description:** Advanced configuration options for the NR PHY layer.
+
+#### `advancedOptions.sinr-distance-attach`
+**Description:** Configuration for the SINR-Distance based attachment logic. This mechanism allows UEs to attach to gNBs based on a combination of distance and minimum SINR requirements, useful for satellite scenarios where traditional attachment methods might not be sufficient.
+
+**Parameters:**
+- `precision` (string): Time interval for evaluating the attachment logic (e.g., "100ms").
+- `threshold` (double): Hysteresis threshold in dB. A UE will only handover to a new gNB if the new gNB's SINR is better than the current gNB's SINR by at least this threshold. Default: `2.0`.
+- `table` (array): A list of distance-SINR pairs defining the minimum required SINR for a given distance.
+
+**Table Entry Parameters:**
+- `maxDistance` (double): The maximum distance (in meters) for which this rule applies.
+- `minSINR` (double): The minimum required SINR (in dB) for the corresponding distance.
+
+**Logic:**
+The simulation periodically evaluates the attachment for each UE. For each candidate gNB, it checks the distance. It finds the appropriate rule in the `table` (the entry with the smallest `maxDistance` that is greater than or equal to the actual distance). If the estimated SINR is above the `minSINR` for that rule, the gNB is considered a candidate. The UE attaches to the candidate with the best SINR. Hysteresis is applied using the `threshold` to prevent ping-pong effects during handovers.
+
+**Example:**
+```json
+"advancedOptions": {
+  "sinr-distance-attach": {
+    "precision": "100ms",
+    "threshold": 3.0,
+    "table": [
+      {
+        "maxDistance": 50000,
+        "minSINR": -30.0
+      },
+      {
+        "maxDistance": 100000,
+        "minSINR": -20.0
+      },
+      {
+        "maxDistance": 500000,
+        "minSINR": -10.0
+      }
+    ]
+  }
+}
+```
+
+#### `advancedOptions.islDelayMode`
+**Description:** Configuration for the Inter-Satellite Link (ISL) routing delay module. This mode dynamcally adjusts the latency of the `PointToPoint` S1-U link between LEO-sat gNBs and the core network by modeling minimum-delay ISL hop topology. Satellites route backwards through an ISL mesh to reach the nearest connected ground station.
+
+**Parameters:**
+- `precision` (string): Time interval for recalculating distances, graph topology, and updating delays (e.g., "100ms"). Default: `100ms`.
+- `additionalDelay` (string): A fixed additional delay added to the shortest path calculated propagation delay (e.g., "10ms"). Default: `0ms`.
+- `maxISLSatDistance` (double): The maximum 3D distance in meters allowed between two satellites to form an ISL edge. Default: `3000000.0` (3000km).
+- `maxGroundStationDistance` (double): The maximum 3D distance in meters allowed between a satellite and a ground station to form a direct downlink edge. Default: infinity.
+- `groundStations` (array of arrays): A list of coordinate pairs `[latitude, longitude]` defining the locations of available ground stations.
+
+**Logic:**
+The simulation periodically (every `precision` interval) builds an undirected graph of all satellite gNBs. An ISL edge is populated between satellites if their distance is `<= maxISLSatDistance`. Satellites are additionally tethered to a Virtual Earth node if they lie within `maxGroundStationDistance` of any predefined ground station. The delay weight of the ISL/downlink edges is the propagation delay (distance over speed of light). Dijkstra's shortest-path algorithm is executed starting at the Virtual Earth node to find the lowest possible cumulative delay towards the core network for each satellite. The final shortest delay + `additionalDelay` is dynamically applied to the `PointToPointChannel` attributes. Unreachable satellites receive an effectively infinite delay of 1 hour to drop packets.
+
+**Example:**
+```json
+"advancedOptions": {
+  "islDelayMode": {
+    "precision": "100ms",
+    "additionalDelay": "5ms",
+    "maxISLSatDistance": 3000000.0,
+    "maxGroundStationDistance": 2000000.0,
+    "groundStations": [
+      [45.0, 9.0],
+      [40.7128, -74.0060]
+    ]
+  }
+}
+```
+
+### `fullMeshX2Links`
+**Optional**
+**Type:** `boolean`
+**Default:** `true`
+**Description:** If set to `true`, the simulation will automatically create X2 interfaces between all pairs of gNBs configured within this PHY layer, creating a full mesh topology. This enables X2 handovers between any pair of gNBs.
+
+### `channels`
+**Description:** Array of channels (Operation Bands) available for communication.
+
+## NR Channel Configurations
+
+We have the possibility to configure various NR channels with different scenarios, propagation models, and frequencies.
+
+In particular, for the single channel, we have the following configurable parameters:
+
+### `channels[i].scenario`
 **Type**: `string`
 **Options:** `InF`, `InH`, `UMa`, `UMi`, `RMa`, `InH-OfficeMixed`, `InH-OfficeOpen`, `V2V-Highway`, `V2V-Urban`, `NTN-DenseUrban`, `NTN-Urban`, `NTN-Suburban`, `NTN-Rural`
-**Description:** Propagation scenario for the NR band.
+**Description:** Propagation scenario for the NR channel.
 
 In the scenarios of our interest for LEO-satellite communications, it is convenient to use `NTN-*` scenarios such as `NTN-Suburban`, `NTN-Urban`, `NTN-DenseUrban`, or `NTN-Rural` depending on the type of terrestrial environment where the vehicles are located.
 
-### `bands[i].propagationModel`
+### `channels[i].propagationModel`
 **Type:** `string`
 **Options:** `NYU`, `TwoRay`, `ThreeGpp`
-**Description:** Propagation model for the NR band.
+**Description:** Propagation model for the NR channel.
 
 The choice of scenario, model conditions, and propagation model type will influence the calculation of path loss and channel quality between nodes, defining the ns3 ChannelModel according to a table.
 
@@ -130,10 +348,10 @@ In particular, with this parameter, we define the "Spectrum Propagation Loss Mod
 | ChannelModel::TwoRay | TwoRaySpectrumPropagationLossModel |
 | ChannelModel::NYU | NYUSpectrumPropagationLossModel |
 
-### `bands[i].conditionModel`
+### `channels[i].conditionModel`
 **Type:** `string`
 **Options:** `NLOS`, `LOS`, `Buildings`, `Default`
-**Description:** Channel condition model for the NR band.
+**Description:** Channel condition model for the NR channel.
 
 With this option, we can specify a specific Channel Condition Model. If we select 'Default', this will be automatically chosen based on the selected scenario and propagation model.
 
@@ -184,14 +402,9 @@ If conditionModel is set to a value other than "Default", the Channel Condition 
 | LOS        | AlwaysLosChannelConditionModel |
 | Buildings  | BuildingsChannelConditionModel |
 
-### `bands[i].contiguousCc`
-**Type:** `boolean`
-**Description:** If `true`, component carriers (CC) are allocated contiguously in the spectrum; if `false`, they can be allocated non-contiguously.
-**Note:** This parameter affects radio resource management and frequency band planning: if true, it will be possible to set only 1 frequency range for the CCs, while if false, CCs can be in separate ranges.
-
-### `bands[i].pathlossAttributes`
+### `channels[i].pathlossAttributes`
 **Type:** `array`
-**Description:** List of path loss attributes for the specified band. Each path loss attribute is defined by an object specifying the attribute name and value.
+**Description:** List of path loss attributes for the specified channel. Each path loss attribute is defined by an object specifying the attribute name and value.
 **Notes:** These attributes are passed to the selected PropagationLoss model, so the available parameters depend on the chosen propagation model.
 
 In general, for ThreeGpp (or TwoRay) models, we have these attributes taken from the generic ThreeGppPropagationLossModel:
@@ -218,8 +431,8 @@ While for NYU models, we have these attributes taken from the generic NYUPropaga
 
 For specific models, there might be additional more specific attributes available, for which reference is made to the ns-3 and 5g-lena documentation.
 
-### `bands[i].channelConditionAttributes`
-**Description:** Channel condition attributes for the specified band. Each channel condition attribute is defined by an object specifying the attribute name and value.
+### `channels[i].channelConditionAttributes`
+**Description:** Channel condition attributes for the specified channel. Each channel condition attribute is defined by an object specifying the attribute name and value.
 
 Also in this case, the available attributes depend on the selected channel condition model.
 
@@ -241,24 +454,70 @@ In the case of NYU models, we have these common attributes (from NYUPropagationL
 While for NLOS, LOS, and Buildings models, we do not have specifiable attributes.
 
 
-### `bands[i].phasedSpectrumAttributes`
-**Description:** Phased spectrum attributes for the specified band. Each phased spectrum attribute is defined by an object specifying the attribute name and value.
+### `channels[i].phasedSpectrumAttributes`
+**Description:** Phased spectrum attributes for the specified channel. Each phased spectrum attribute is defined by an object specifying the attribute name and value.
 
 Here we can specify attributes for the Spectrum PropagationLossModel. In particular, however, there are no useful attributes associated with these models.
 The possibility to use this functionality derived from the 5g-lena nr helper is still left open.
 
-### `bands[i].frequencyBands`
+### `channels[i].bands`
 **Type:** `array`
-**Description:** List of frequency bands for the specified NR band. Each frequency band is defined by an object specifying the central frequency, bandwidth, number of component carriers, and number of bandwidth parts.
+**Description:** List of operation bands for the specified NR channel. Each band can be configured as contiguous or non-contiguous.
 
-Example of a frequencyBands object:
+Each band object structure depends on its `type`:
+
+#### Contiguous Band
+**Type:** `contiguous`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `type` | string | Must be `contiguous`. |
+| `carrier` | object | Configuration of the single carrier. |
+
+#### Non-Contiguous Band
+**Type:** `non-contiguous`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `type` | string | Must be `non-contiguous`. |
+| `carriers` | array | List of carrier configurations. |
+
+#### Carrier Configuration
+Each carrier object (inside `carrier` or `carriers`) has the following parameters:
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `centralFrequency` | double | 28e9 | Central frequency in Hz. |
+| `bandwidth` | double | 100e6 | Bandwidth in Hz. |
+| `numComponentCarriers` | uint8_t | 1 | Number of component carriers. |
+| `numBandwidthParts` | uint8_t | 1 | Number of bandwidth parts. |
+
+**Example:**
 ```json
-{
-  "centralFrequency": 28e9,
-  "bandwidth": 10e6,
-  "numComponentCarriers": 1,
-  "numBandwidthParts": 1
-}
+"bands": [
+  {
+    "type": "contiguous",
+    "carrier": {
+      "centralFrequency": 28e9,
+      "bandwidth": 100e6,
+      "numComponentCarriers": 1,
+      "numBandwidthParts": 2
+    }
+  },
+  {
+    "type": "non-contiguous",
+    "carriers": [
+      {
+         "centralFrequency": 30e9,
+         "bandwidth": 50e6
+      },
+      {
+         "centralFrequency": 30.1e9,
+         "bandwidth": 50e6
+      }
+    ]
+  }
+]
 ```
 
 ### `phyLayer[0].scheduler`
@@ -285,7 +544,7 @@ In this parameter, we set how to define the scheduler to use for radio resource 
 | ns3::NrMacSchedulerOfdmaRR     | OFDMA    | Round Robin (RR)         | Assigns resources to UEs in turn, cyclically. Guarantees maximum fairness but does not optimize total throughput or channel quality.               |
 | ns3::NrMacSchedulerOfdmaPF     | OFDMA    | Proportional Fair (PF)   | Seeks a compromise between fairness and throughput. Assigns resources based on the ratio between instantaneous channel quality and the user's historical average throughput. |
 | ns3::NrMacSchedulerOfdmaMR     | OFDMA    | Max Rate (MR)            | Assigns resources to the UE with the absolute best channel. Maximizes cell throughput but starves edge users (minimum fairness).                     |
-| ns3::NrMacSchedulerOfdmaQos    | OFDMA    | Quality of Service (QoS) | Prioritizes users based on QoS requirements (e.g., bearer/flow priority). Ideal for mixed scenarios with voice, video, and data traffic.                       |
+| ns3::NrMacSchedulerOfdmaQos    | OFDMA    | Quality of Service (QoS) | Prioritizes users based on QoS requirements (e.g., QoS Flow priority). Ideal for mixed scenarios with voice, video, and data traffic.                       |
 | ns3::NrMacSchedulerOfdmaRandom | OFDMA    | Random                   | Assigns resources purely randomly. Mainly used for debug or baseline purposes.                                                                    |
 | ns3::NrMacSchedulerOfdmaAi     | OFDMA    | AI / External            | Interface to connect external learning agents (e.g., via ns3-ai) to make scheduling decisions based on Machine Learning.                      |
 | ns3::NrMacSchedulerTdmaRR      | TDMA     | Round Robin (RR)         | TDMA version of Round Robin. Assigns the entire slot to users in turn.                                                                                            |
@@ -552,7 +811,7 @@ Example of beamforming configuration:
 ```
 
 ### `phyLayer[0].ueAntenna` and `gnbAntenna`
-**Description:** Antenna configuration for UE and gNB.
+**Description:** Antenna(s) configuration for UE and gNB.
 
 Example of UE antenna configuration:
 
@@ -565,6 +824,31 @@ Example of UE antenna configuration:
     {"name": "NumColumns", "value": 4}
   ]
 }
+```
+
+The property could be also a list of objects, in case we want to specify specific antennas for each BWP like in the example below:
+
+```json
+"ueAntenna": [
+  {
+    "bwpId": 0,
+    "type": "ns3::IsotropicAntennaModel",
+    "properties": [],
+    "arrayProperties": [
+      {"name": "NumRows", "value": 2},
+      {"name": "NumColumns", "value": 4}
+    ]
+  },
+  {
+    "bwpId": 1,
+    "type": "ns3::IsotropicAntennaModel",
+    "properties": [],
+    "arrayProperties": [
+      {"name": "NumRows", "value": 2},
+      {"name": "NumColumns", "value": 4}
+    ]
+  }
+]
 ```
 
 In Type, we can insert any antenna present on ns-3, which will be inserted into an antenna array (as defined by 5g-lena), whose configuration parameters can be specified in arrayProperties.
@@ -703,12 +987,35 @@ Example of BWP Manager configuration:
 **Description:** Handover algorithm configuration.
 
 It is possible to specify the handover algorithm type and its attributes.
+Common algorithms include `ns3::NrNoOpHandoverAlgorithm` (no handover) and `ns3::NrSinrDistanceHandoverAlgorithm`.
+
+#### `ns3::NrSinrDistanceHandoverAlgorithm`
+**Description:** Handover algorithm that triggers an intra-frequency handover by evaluating both the estimated SINR of the target gNB and its physical distance from the UE.
+
+It requires the following attributes:
+
+| Name | Type | Initial Value | Description |
+|------|------|----------------|-------------|
+| `Threshold` | double | 2.0 | Hysteresis threshold (in dB) for switching gNBs. The target gNB SINR must be greater than the serving gNB SINR by this threshold. |
+| `DistanceSinrTable` | string | "" | A formatted table mapping the maximum distance to the minimum SINR required. Format: `maxDist1:minSinr1|maxDist2:minSinr2`. |
+| `TimeToTrigger` | Time | 256ms | Time during which neighbour cell's SINR must be continuously higher than serving cell's to trigger a handover. |
+| `HandoverDelay` | Time | 0s | Artificial delay added before triggering the handover. |
+
 
 **Example:**
 ```json
 "handover": {
-  "algorithm": "ns3::NrNoOpHandoverAlgorithm",
-  "attributes": []
+  "algorithm": "ns3::NrSinrDistanceHandoverAlgorithm",
+  "attributes": [
+    {
+      "name": "DistanceSinrTable",
+      "value": "500000:-20.0|1000000:-10.0"
+    },
+    {
+      "name": "Threshold",
+      "value": 3.0
+    }
+  ]
 }
 ```
 
@@ -768,6 +1075,7 @@ Attributes available for `gnbPhyAttributes`:
 | `Pattern` | string | - | F\|F\|F\|F\|F\|F\|F\|F\|F\|F\| | Slot pattern |
 | `CsiRsModel` | enum | CsiRsPerUe\|CsiRsPerBeam | CsiRsPerUe | Type of CSI-RS model: per UE or per beam |
 | `CsiRsPeriodicity` | uint16_t | 0:65535 | 10 | Default CSI periodicity in number of slots |
+| `SameNodeInterference` | boolean | - | true | If false, transmissions from devices on the same node do not create interference |
 
 **Note:** From the `Pattern` attribute we can define the slot pattern in terms of Downlink (D), Uplink (U), and Flexible (F). For example, a pattern of "DDFU" indicates that the first two slots are Downlink, the third is Flexible, and the fourth is Uplink.
 
@@ -785,12 +1093,11 @@ Here is a complete example of NR physical layer configuration in JSON format:
 "phyLayer": [
    {
       "type": "nr",
-      "bands": [
+      "channels": [
         {
           "scenario": "NTN-Suburban",
           "conditionModel": "Default",
           "propagationModel": "ThreeGpp",
-          "contiguousCc": true,
           "pathlossAttributes": [
             {
               "name": "ShadowingEnabled",
@@ -803,11 +1110,14 @@ Here is a complete example of NR physical layer configuration in JSON format:
               "value": "100ms"
             }
           ],
-          "frequencyBands": [
+          "bands": [
             {
-              "centralFrequency": 28e9,
-              "bandwidth": 10e6,
-              "numComponentCarriers": 1
+              "type": "contiguous",
+              "carrier": {
+                "centralFrequency": 28e9,
+                "bandwidth": 10e6,
+                "numComponentCarriers": 1
+              }
             }
           ]
         }
@@ -922,7 +1232,20 @@ When we go to configure the various network devices, it is possible to configure
     "type": "nr",
     "networkLayer": 0, // ID of the nr layer
     "role": "UE", // Role: UE or gNB
-    "bearers": [
+    "channelId": 0, // Optional: Channel ID to use (default: 0)
+    "channelBands": [
+      {
+        "bwpId": 0
+      },
+      {
+        "ccId": 0,
+        "bwpId": 1
+      },
+      {
+        "ccId": 1,
+      }
+    ], // Optional: List of ids of part of rge band to use (default: all)
+    "qosFlows": [
       {
         "type": "NGBR_LOW_LAT_EMBB"
       }
@@ -952,16 +1275,150 @@ When we go to configure the various network devices, it is possible to configure
         "name": "TxPower",
         "value": 23.0
       }
-    ]
+    ],
+    "directivity": {
+        "mode": "nearest-gnb"
+    }
   }
 ]
 ```
 
-As you can see, it is possible to specify the type of bearer (flow) you want to use among those supported by 5g-lena.
+As you can see, it is possible to specify the QoS Flow you want to use among those supported by 5g-lena.
 
 It is possible to specify attributes in the physical layer specific to that NR netdevice: the attribute is applied to a particular BWP if specified, otherwise to all BWPs of the device. The supported attributes are the same as those listed in the previous section for `uePhyAttributes` and `gnbPhyAttributes`.
 
-Furthermore, using the `antennaModel` parameter, it is possible to specify the antenna model of the device with the same kind of attributes as the `ueAntenna` and `gnbAntenna` parameters.
+Furthermore, using the `antennaModel` parameter, it is possible to specify the antenna model of the device with the same kind of attributes as the `ueAntenna` and `gnbAntenna` parameters. This parameter can be either a single object or an array of objects to set custom antenna properties for specific Bandwidth Parts using the `bwpId` property.
+
+### `netDevices[i].channelId`
+**Type:** `uint32_t`
+**Default:** `0`
+**Description:** The ID of the channel to which the device will tune. This corresponds to the index of the channel configuration in the `channels` array.
+
+Each channel has its own propagation scenario, so one NR layer can hold networks of different kinds, e.g. an `NTN-Urban` channel for the satellites and a `UMa` one for terrestrial cells. A node that must reach both, such as a vehicle, carries one UE device per channel: each attaches and hands over within its own network, and each gets its own IP address and IMSI. `scenario/leo-nr-rome-tn-ntn.json` is a complete example.
+
+The terrestrial channels (`UMa`, `UMi`, `RMa`, `InH`) also work with geocentric mobility models: heights are taken as the geographic altitude of each end, and the 2D distance from their true ECEF distance, as the TR 38.901 formulas expect.
+
+### `netDevices[i].channelBands`
+**Type:** `array[uint32_t]`
+**Default:** `[]` (all bands)
+**Description:** A list of filters of the bands within the selected channel that the device should use. If empty or not specified, the device will be configured to use all available bands in the channel.
+Each filter is composed of a `ccId` and `bwpId`. The `ccId` is the ID of the component carrier and the `bwpId` is the ID of the bandwidth part. The `ccId` is optional and if not specified, any CC is accepted. The `bwpId` is optional and if not specified, any BWP is accepted.
+
+### `netDevices[i].directivity`
+**Description:** Configuration of the initial antenna pointing direction. This can be configured as a single object (applied to all bandwidth parts) or as an array of objects to specify tilted directivity for each BWP independently using the `bwpId` property.
+- `mode`: Directivity mode string. Options:
+  - `nearest-gnb`: Points towards the nearest gNB (only for UE).
+  - `serving-gnb`: Points towards the currently connected gNB (only for UE).
+  - `nearest-ue`: Points towards the nearest UE (only for gNB).
+  - `earth-centered`: Points towards the center of the Earth (0,0,0).
+  - `point`: Points towards a specific fixed coordinate.
+  - `node`: Points towards a specific node in the simulation at each instant.
+- `key`: (Only for `mode="node"`) The type of node target. Options: `leo-sats`, `nodes`, `vehicles`, `drones`, `zsps`, `remotes`, `backbone`.
+- `index`: (Only for `mode="node"`) The index of the node in the container (0, 1, ...).
+- `coordinates`: Coordinate system for `point` mode (default: `geocentric`, optional `geographic`).
+- `position`: Coordinates [x, y, z] for `point` mode.
+- `precision`: Update interval for directivity (e.g., "100ms"). Default: `"100ms"`. A mode with nothing to point at yet, such as `nearest-ue` on a gNB configured before its UEs, keeps retrying at this interval.
+
+For NR devices the panel is normally steered electronically by the beamforming, so only the antenna element is pointed. The TR 38.901 sector element (`ns3::ThreeGppAntennaModel`) has no orientation of its own, so for it the whole panel is rotated instead, broadside towards the target. To model a fixed sector, point it at a ground point: for a 25 m mast with 12 deg downtilt, the point about 118 m away at the sector azimuth.
+
+**Example (Node Mode):**
+```json
+"directivity": {
+  "mode": "node",
+  "key": "leo-sats",
+  "index": 0,
+  "precision": "100ms"
+}
+```
+
+**Properties:**
+
+| Name | Type | Options | Description |
+|------|------|---------|-------------|
+| `bwpId` | uint32_t | - | The ID of the bandwidth part this directivity applies to (when used in an array). |
+| `mode` | string | `nearest-gnb`, `serving-gnb`, `nearest-ue`, `earth-centered`, `point` | The directivity mode. |
+| `coordinates` | string | `geocentric`, `geographic` | Coordinate system for `point` mode (optional). |
+| `position` | array | `[x, y, z]` | Target position for `point` mode (optional). |
+| `downtiltOffset` | double | - | Static elevation offset in degrees (optional). |
+| `bearingOffset` | double | - | Static azimuth offset in degrees (optional). |
+| `precision` | string | - | The update interval (e.g., "100ms", "1s"). Default: "100ms". |
+
+**Modes:**
+- `serving-gnb`: The antenna points to the currently connected (serving) gNB. If the UE is not connected or the serving gNB cannot be found, it falls back to `nearest-gnb` behavior. This mode is specific to `NR` UEs and ensures beam alignment after handovers.
+- `nearest-gnb`: The antenna constantly points to the nearest gNB (considering only gNBs of the same `networkLayer` ID). This mode is specific to `NR` devices.
+- `nearest-ue`: The antenna constantly points to the nearest UE (considering only UEs of the same `networkLayer` ID). This mode is specific to `NR` devices.
+- `earth-centered`: The antenna points towards the center of the earth (0, 0, 0).
+- `point`: The antenna points towards a fixed point specified by `position` and `coordinates`.
+
+### `netDevices[i].outputLinks`
+**Description:** Configuration of output links for BWP routing.
+
+This optional parameter allows defining a mapping for routing control messages between Bandwidth Parts (BWPs). It is useful when control messages generated in one BWP need to be transmitted on another BWP.
+
+**Example:**
+```json
+"outputLinks": [
+  {
+    "sourceBwp": 0,
+    "targetBwp": 1
+  }
+]
+```
+
+**Properties:**
+
+| Name | Type | Description |
+|------|------|-------------|
+| `sourceBwp` | uint32_t | The ID of the source BWP from which messages originate. |
+| `targetBwp` | uint32_t | The ID of the target BWP to which messages are routed. |
+
+**Note:** This configuration applies to both gNB and UE devices. It utilizes the `SetOutputLink` method of the `BwpManager`.
+
+---
+### `netDevices[i].rrcAttributes`
+**Description:** List of attributes to configure on the RRC layer of the NetDevice.
+
+**Example:**
+```json
+"rrcAttributes": [
+  {
+    "name": "AdmitHandoverRequest",
+    "value": "true"
+  }
+]
+```
+
+**Properties:**
+
+| Name | Type | Description |
+|------|------|-------------|
+| `name` | string | The name of the RRC attribute to set. |
+| `value` | string | The value of the attribute. |
+
+---
+### `netDevices[i].x2Links`
+**Description:** List of other gNB nodes to establish an X2 interface with. This is useful for configuring neighbor relations for handovers and coordination.
+
+**Example:**
+```json
+"x2Links": [
+  {
+    "key": "leo-sats",
+    "index": 1
+  },
+  {
+    "key": "nodes",
+    "index": 0
+  }
+]
+```
+
+**Properties:**
+
+| Name | Type | Description |
+|------|------|-------------|
+| `key` | string | The key of the node container (e.g., "leo-sats", "nodes", "vehicles"). |
+| `index` | uint32_t | The index of the node within the specified container. |
 
 ---
 
@@ -1005,6 +1462,54 @@ In particular, however, we focus the detail on the constant velocity geocentric 
 | `Speed` | number | Speed in m/s |
 | `Azimuth` | number | Direction of movement in degrees (0-360) |
 
+### `vehicles[n].mobilityModel` (TraceBased)
+**Description:** Mobility model based on real or pre-recorded geographical traces.
+
+```json
+"mobilityModel": {
+  "name": "ns3::TraceBasedMobilityModel",
+  "attributes": [
+    {"name": "TraceFile", "value": "scenarios/traces/milan-traffic.trace"},
+    {"name": "DeviceId", "value": "vehicle-42"},
+    {"name": "Precision", "value": "1s"}
+  ]
+}
+```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `TraceFile` | string | `""` | Path to the trace file (`.trace`, which is internally a `.tar.gz` architecture containing compressed CSVs). |
+| `DeviceId` | string | `""` | The unique Device ID contained within the trace file to track for this specific node. |
+| `Precision` | string | `"1s"` | The time precision with which to compute position updates. `0` means arbitrary precision. |
+
+This model requires external setup through a `.trace` (that is a `.gz.tar` non-standard format) trace file. It is generally not configured manually per generic vehicle object but instead generated automatically using the `!traceMobility` helper generative command which automatically injects all the properties (`DeviceId`, `TraceFile`) autonomously.
+
+### Generative Command: `!traceMobility`
+**Description:** Automates the creation of vehicles and their mobility models by reading a `.trace` trace file (containing compressed `nodes.csv.gz` and `traces.csv.gz`), effectively iterating and duplicating the JSON block for each traced node avoiding manual setup.
+
+**Parameters:**
+- `file` (string): The path to the `.trace` trace file.
+- `blacklist` (array of strings, optional): Nodes by ID to exclude from creation.
+- `whitelist` (array of strings, optional): Nodes by ID to explicitly include (excluding all others).
+
+**Example:**
+```json
+"vehicles": [
+  {
+    "!traceMobility": {
+      "file": "scenarios/traces/milan-traffic.tar.gz",
+      "blacklist": ["bus-10", "tram-2"]
+    },
+    // The following properties will be cloned for each tracked vehicle
+    "phyLayer": [
+      {
+        "type": "nr"
+      }
+    ]
+  }
+]
+```
+
 ---
 
 ## LEO Satellites
@@ -1047,6 +1552,220 @@ Furthermore, also in this case we see specifically the geocentric mobility model
 | `Longitude` | number | Longitude of the ascending node in degrees |
 | `Offset` | number | Orbital offset (phase offset) in degrees |
 | `RetrogradeOrbit` | boolean | If `true`, retrograde orbit |
+
+### `leo-sats[n].mobilityModel` (SGP4)
+**Description:** LEO orbital mobility model utilizing Simplified General Perturbations-4 (SGP4) and Two-Line Elements (TLE) data for precise dynamic positioning.
+
+```json
+"mobilityModel": {
+  "name": "ns3::GeoSgp4MobilityModel",
+  "attributes": [
+    {"name": "TleElement1", "value": "1 44235U 19029A   26078.00000000  .00000000  00000-0  00000-0 0  9990"},
+    {"name": "TleElement2", "value": "2 44235  53.0000   0.0000 0001000   0.0000   0.0000 15.00000000    01"},
+    {"name": "Sgp4TimeReference", "value": "now"}
+  ]
+}
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `TleElement1` | string | The first row of the TLE data |
+| `TleElement2` | string | The second row of the TLE data |
+| `Sgp4TimeReference` | string | Temporal alignment reference (e.g., "now", "2026-03-28T12:00:00Z") |
+
+### Generative Command: `!constellation`
+**Description:** Automates the creation of complex satellite constellations. Instead of specifying hundreds of singular `leo-sats` blocks manually, this generative macro parses multiple nodes structurally.
+
+It supports three generation modes: `file` (working with TLE datasets), `uniform-orbits` and `one` (a single satellite on an explicit orbit).
+
+#### Distribution: `file`
+Downloads OR reads a TLE payload file, assigning the SGP4 mobility model automatically to each satellite entry found within.
+
+**Parameters:**
+- `distribution` (string): Must be `"file"`.
+- `file` (string): The local file path or the HTTPS URL to a `.txt` format TLE dataset (e.g., Celestrak).
+- `tleTimeReference` (string): Time alignment reference (e.g., `"now"`).
+- `model` (string): Underlying mobility model to configure (usually `"sgp4"`).
+
+**Example (Starlink Live Fetching):**
+```json
+"leo-sats": [
+  {
+    "!constellation": {
+      "distribution": "file",
+      "file": "https://celestrak.org/NORAD/elements/supplemental/sup-gp.php?FILE=starlink&FORMAT=tle",
+      "tleTimeReference": "now",
+      "model": "sgp4"
+    },
+    // The following properties will be cloned for each satellite
+    "phyLayer": [
+      {
+        "type": "nr"
+      }
+    ]
+  }
+]
+```
+
+#### Distribution: `uniform-orbits`
+Generates satellites distributed uniformly across a given number of orbital planes using the mathematical `GeoLeoOrbitMobility` model.
+
+**Parameters:**
+- `distribution` (string): Must be `"uniform-orbits"`.
+- `orbits` (array): Array defining specific uniform orbit blocks. Each block specifies: `height`, `inclination`, `orbits-per-longitude`, `sats-per-orbit`, and optionally `retrograde-orbit`.
+- `origin` (object, optional): Overrides the scenario-wide `origin` for this constellation only. It can also be set inside a single orbit block (or inside `orbit` for the `one` distribution) to anchor just that block. See [Anchoring a constellation: `origin`](#anchoring-a-constellation-origin).
+
+**Example:**
+```json
+"leo-sats": [
+  {
+    "!constellation": {
+      "distribution": "uniform-orbits",
+      "orbits": [
+        {
+          "height": 550.0,
+          "inclination": 53.0,
+          "orbits-per-longitude": 24,
+          "sats-per-orbit": 66
+        }
+      ]
+    }
+  }
+]
+```
+
+---
+
+## Anchoring a constellation: `origin`
+
+`origin` is a **top-level** scenario key naming the point of the Earth the simulation is about. It is the zero of the orbital grid: with an `origin` set and no extra offsets, the first satellite of every orbital plane flies exactly over it at simulation time 0, and the rest of the constellation is laid out around it as usual.
+
+Without `origin`, the first satellite of each plane starts at *(inclination° N, 0° E)*.
+
+```json
+{
+  "name": "leo-origin-anchor",
+  "origin": {
+    "latitude": 41.9028,
+    "longitude": -12.4964,
+    "pass": "ascending"
+  },
+  "leo-sats": [ /* ... */ ]
+}
+```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `latitude` | double | - | Latitude of the area of interest, in degrees, within `[-90, 90]`. |
+| `longitude` | double | - | Longitude of the area of interest, in degrees. |
+| `pass` | string | `"ascending"` | Whether the anchored satellite is climbing north (`"ascending"`) or heading south (`"descending"`) as it crosses the origin. |
+
+#### Per-constellation and per-orbit `origin`
+
+`origin` can be set at three levels. For each orbit block the innermost one wins:
+
+1. inside the orbit block (an element of `orbits`, or `orbit` for the `one` distribution);
+2. inside the `!constellation` block;
+3. at the top level of the scenario.
+
+Here the first constellation inherits the top-level origin and the second sets its own:
+
+```json
+"origin": { "latitude": 42.3601, "longitude": -71.0589 },
+"leo-sats": [
+  {
+    // No origin of its own: anchored over Boston by the top-level key.
+    "!constellation": {
+      "distribution": "uniform-orbits",
+      "orbits": [
+        { "height": 550.0, "inclination": 53.0, "orbits-per-longitude": 6, "sats-per-orbit": 4 }
+      ]
+    }
+  },
+  {
+    // Anchored over Rome instead, crossing it southbound.
+    "!constellation": {
+      "distribution": "uniform-orbits",
+      "origin": { "latitude": 41.9028, "longitude": 12.4964, "pass": "descending" },
+      "orbits": [
+        { "height": 1200.0, "inclination": 87.9, "orbits-per-longitude": 4, "sats-per-orbit": 3 }
+      ]
+    }
+  }
+]
+```
+
+`analysis/leo-groundtrack.py` follows the same precedence. When the shells sit over different origins, it draws each origin's star in its shell's colour and appends the origin to that shell's legend entry. The elevation panel then plots each shell over its own origin.
+
+**Edge cases** An orbit never goes past `|latitude| = inclination`. If the origin is outside that band (e.g. latitude 60° on a 45°-inclined orbit), the first satellite starts at the origin's longitude and at the highest latitude the orbit reaches, here 45°.
+
+---
+
+## Dynamic IP Resolution (`@ip`)
+
+When configuring applications (like `ns3::UdpClient` or `ns3::OnOffApplication`), you often need to specify the destination IP address (e.g. for the `Remote` attribute). Since IP addresses in IoD-Sim are dynamically assigned to nodes during the setup phase, you may not know the exact IP address of a destination node beforehand.
+
+To solve this, IoD-Sim introduces the `@ip` dynamic resolution. Instead of hardcoding an IP string (e.g., `"10.0.0.1"`), you can pass an `@ip` object. The simulation engine will automatically resolve the IP address of the target device when initializing the configuration.
+
+### Structure of an `@ip` object
+An `@ip` block must contain a `key` representing the target group, and optionally an `index`, `device`, `v6`, and `addressIndex`.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `key`     | string | - | The target group container (e.g., `"vehicles"`, `"leo-sats"`, `"nodes"`). |
+| `index`   | uint32_t | `0` | The index of the node within the specified container group. |
+| `device`  | uint32_t | `0` | The index of the specific network device (NetDevice) on the node to query the IP address from. |
+| `v6`      | boolean | `false` | If true, resolves the IPv6 address of the device instead of the IPv4 address. |
+| `addressIndex` | uint32_t | *auto* | The index of the IP address on the interface to select. If omitted, it automatically selects index 0 for IPv4 and index 1 for IPv6 (first likely is link local) (if available, otherwise 0). |
+
+### Usage Example inside an Array (e.g. `AddressValue` for `Remote`)
+For attributes like `Remote` that require an array combining the IP address and a Port (e.g. `["10.0.0.1", 1234]`), you can replace the string element with the `@ip` object:
+
+```json
+"applications": [
+  {
+    "name": "ns3::UdpClient",
+    "attributes": [
+      {
+        "name": "Remote",
+        "value": [
+          {
+            "@ip": {
+              "key": "vehicles",
+              "index": 1,
+              "device": 0
+            }
+          },
+          1234
+        ]
+      }
+    ]
+  }
+]
+```
+
+or even simpler direcltly using the object without the array if the attribute accepts an `AddressValue` directly:
+
+```json
+"applications": [
+  {
+    "name": "ns3::UdpClient",
+    "attributes": [
+      {
+        "name": "Remote",
+        "value": {
+          "@ip": {
+            "key": "vehicles",
+            "index": 1,
+            "device": 0,
+            "port": 1234
+          }
+        }
+      }
+    ]
+  }
+]
+```
 
 ---
 
@@ -1107,6 +1826,7 @@ Furthermore, also in this case we see specifically the geocentric mobility model
 ## NR Radio Environment Map
 
 It is possible to generate Radio Environment Maps (REM) for the NR scenarios to visualize the SINR coverage. To enable the generation you need to specify the `--radioMaps` flag in the command line of the scenario executable.
+Additionally, you can specify the `--closeAfterRadioMaps` flag to automatically close the simulation right after all radio maps have been generated. This is useful when you only want to compute coverage without running the full simulation.
 
 ### `radioMaps`
 **Type**: `array[object]`
@@ -1114,8 +1834,32 @@ It is possible to generate Radio Environment Maps (REM) for the NR scenarios to 
 
 Each object in the list contains:
 - `phyLayerId` (integer): ID of the PHY layer (usually 0).
-- `bwpId` (integer): ID of the Bandwidth Part to analyze (only nr).
+- `bwpId` (integer or string): ID of the Bandwidth Part to analyze (only nr). You can also specify the string `"all"` to sequentially compute and aggregate a maximum-value radio map across all configured Bandwidth Parts.
+- `txNodes` (array): List of nodes to be used as transmitters. Can contain strings ("gNB", "UE") or objects defining specific nodes.
+- `rxNode` (object/string): The node to be used as receiver. Can be a string ("firstUE", "firstGNB") or an object defining a specific node.
 - `parameters` (object): Key-value pairs matching the `NrRadioEnvironmentMapHelper` attributes.
+
+#### Node Selection (`txNodes` and `rxNode`)
+
+**`txNodes`**:
+Can be a list of strings or objects.
+- **Strings**:
+    - `"gNB"`: Selects all gNBs configured in the simulation (default if empty).
+    - `"UE"`: Selects all UEs.
+- **Objects**:
+    - `key` (string): The container key (e.g., "vehicles", "leo-sats", "gNBs").
+    - `index` (integer): The index of the node in the container.
+    - `deviceIndex` (integer, optional): The index of the specific NetDevice on the node (0, 1, ...). If not specified or -1, all compatible devices on the node are selected.
+
+**`rxNode`**:
+Can be a string or an object.
+- **Strings**:
+    - `"firstUE"`: Selects the first UE found (default).
+    - `"firstGNB"`: Selects the first gNB found.
+- **Objects**:
+    - `key` (string): The container key.
+    - `index` (integer): The index of the node.
+    - `deviceIndex` (integer, optional): The specific device index. If not specified, the first compatible device on the node is selected.
 
 **Common Parameters:**
 - `XMin`, `XMax`, `YMin`, `YMax`: Coordinates of the map boundaries (in meters).
@@ -1172,8 +1916,77 @@ For LEO satellite scenarios, it is often necessary to generate a global radio ma
       "XRes": "100",
       "YRes": "50",
       "RemMode": "CoverageArea",
-      "InstallationDelay": "0.1s"
     }
   }
 ]
 ```
+
+#### Node Selection Examples
+
+**1. Default behavior (All gNBs transmit, First UE receives)**
+```json
+"txNodes": "gNB",
+"rxNode": "firstUE"
+```
+
+**2. Specific Nodes by Container Index**
+Selects the first satellite as transmitter and the first vehicle as receiver.
+```json
+"txNodes": [
+  {
+    "key": "leo-sats",
+    "index": 0
+  }
+],
+"rxNode": {
+  "key": "vehicles",
+  "index": 0
+}
+```
+
+**3. Specific Network Device by Index (`deviceIndex`)**
+Selects a specific NetDevice (e.g., index 1) on the node.
+```json
+"rxNode": {
+  "key": "vehicles",
+  "index": 0,
+  "deviceIndex": 1
+}
+```
+
+---
+
+## Output traces of LEO / NR runs
+
+Besides the ns-3 and NR statistics, a run writes these CSV files in its results folder.
+
+| File | Written when | Columns |
+|------|--------------|---------|
+| `leo-sat-trace.csv` | the scenario has `leo-sats` | `Time,Node,X,Y,Z,Latitude,Longitude,Altitude` |
+| `vehicle-trace.csv` | the scenario has `vehicles` | `Time,Node,X,Y,Z,Latitude,Longitude,Altitude,NearestSatId,NearestSatElevationAngle` |
+| `terrestrial-gnb-trace.csv` | a node that is not a satellite hosts an NR gNB | `Time,Node,KeyIndex,CellIds,X,Y,Z,Latitude,Longitude,Altitude` |
+| `ground-stations.csv` | an NR layer has `islDelayMode` | `PhyLayer,GroundStation,Latitude,Longitude,Altitude,X,Y,Z` |
+| `isl-delay-trace.csv` | `islDelayMode.updateLog` is `true` | `Time,GNbNodeId,Attached,NextHopPath,TotalDelay,GsCoords,SatX,SatY,SatZ` |
+| `node-roles.csv` | always | `NodeId,KeyIndex,NetDevicesCount,NetDeviceTypes,IpAddresses,CellIds` |
+
+`X, Y, Z` are geocentric (ECEF) metres, and `Latitude, Longitude, Altitude` geographic degrees and metres.
+
+---
+
+## Useful Tools and Scripts
+
+The `IoD-Sim` repository includes several python scripts and tools to help you design, analyze, and benchmark your LEO-NR scenarios.
+
+### 1. Visualization & Analysis
+- **`analysis/leo-geo-view.py`**: A very useful tool for visualizing the geographic layout, orbits, and movements of your nodes (satellites and ground vehicles) using the scenario JSON configuration.
+- **`analysis/plot-leo-nr-ue-stats.py`**: A plotting tool dedicated to parsing and visualizing UE (User Equipment) statistics from your NR-LEO simulations, making it easier to analyze throughput, latency, and packet loss.
+- **`analysis/leo-groundtrack.py`**: Similar to leo-geo-view.py but the ground track of every satellite goes on an equirectangular world map, with a marker where each one starts and the origin itself. Below the map, a second panel shows the best elevation angle the constellation offers over the origin through the run. The script reads `leo-sat-trace.csv` and the `config.json` the run saved beside it.
+
+### 2. Scenario Generation
+- **`tools/generate-leo-congestion-scenario.py`**: Automatically generates LEO congestion example configurations. This script is handy for creating heavy-load scenarios to test the limits of your topology or the NR MAC schedulers.
+
+### 3. Benchmarks
+Inside the `tools/leo-benchmarks/` directory, you will find scripts used to benchmark the performance and execution time of the simulator under varying conditions.
+> Before running the benchmarks, you must compile the simulator using the provided Docker container (in compile folder) to ensure a clean, reproducible, and optimized build environment.
+- **`tools/leo-benchmarks/run_bench.py`**: Executes the benchmark suite.
+- **`tools/leo-benchmarks/plot_benchmarks.py`**: Plots the results generated by the benchmark runs, providing visual comparisons of execution times or other metrics.

@@ -1,0 +1,79 @@
+{
+  "name": "leo-origin-anchor",
+  "resultsPath": "../results/",
+  "logOnFile": true,
+  "duration": 1500,
+  "appStatisticsReportInterval": 0.3,
+  "staticNs3Config": [
+    {
+      "name": "ns3::GeocentricMobilityModel::EarthSpheroidType",
+      "value": "SPHERE"
+    },
+    {
+      "name": "ns3::GeoLeoOrbitMobility::Precision",
+      "value": "1s"
+    }
+  ],
+  // Area of the Earth this scenario is about: Boston, MA. Every !constellation below is
+  // anchored on it, so the first satellite of each orbital plane flies right over it at t = 0.
+  "world": {
+    "size": {
+      "X": "40000000",
+      "Y": "40000000",
+      "Z": "40000000"
+    },
+    "buildings": []
+  },
+  "phyLayer": [
+    {
+      "type": "none"
+    }
+  ],
+  "macLayer": [],
+  "leo-sats": [
+    {
+      "!constellation": {
+        "distribution": "uniform-orbits",
+        "orbits": [
+          {
+            "height": 550.0,
+            "inclination": 60.0,
+            "orbits-per-longitude": 3,
+            "sats-per-orbit": 3,
+            "origin": {
+              "latitude": 42.3601,
+              "longitude": -71.0589,
+              "pass": "ascending"
+            }
+          },
+          {
+            "height": 550.0,
+            "inclination": 60.0,
+            "orbits-per-longitude": 3,
+            "sats-per-orbit": 3,
+            "origin": {
+              "latitude": 41.8933,
+              "longitude": 12.4827,
+              "pass": "descending"
+            }
+          },
+          {
+            "height": 550.0,
+            "inclination": 60.0,
+            "orbits-per-longitude": 3,
+            "sats-per-orbit": 3,
+            "retrograde-orbit": true,
+            "origin": {
+              "latitude": 35.6894,
+              "longitude": 139.6917,
+              "pass": "ascending"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "logComponents": [
+    "Scenario"
+  ]
+}

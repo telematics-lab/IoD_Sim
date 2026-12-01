@@ -89,8 +89,24 @@ class ScenarioConfigurationHelper : public Singleton<ScenarioConfigurationHelper
 
     /**
      * \brief Check if the user wants to save trace results or not.
+     *
+     * Enabled by default: it gates the XML report, the NR/LTE statistic traces,
+     * the routing table dump and the redirection of NS_LOG to scenario.log, all
+     * of which are small and are what a run is normally analysed from.
+     * Per-packet captures are *not* covered by this flag, see GetPcapLog().
      */
     const bool GetLogOnFile() const;
+
+    /**
+     * \brief Check if the user wants per-packet captures (pcap and the
+     *        equivalent ASCII .tr dumps) or not.
+     *
+     * Disabled by default. These files are orders of magnitude larger than
+     * everything else a run produces (several GB on a 50-UE scenario) and
+     * writing them dominates the runtime, so they are opt-in and independent
+     * from GetLogOnFile().
+     */
+    const bool GetPcapLog() const;
 
     /**
      * \return The file path of the logging file.
@@ -149,6 +165,26 @@ class ScenarioConfigurationHelper : public Singleton<ScenarioConfigurationHelper
      * \return The reporting interval for application statistics in seconds.
      */
     const double GetAppStatisticsReportInterval() const;
+
+    /**
+     * \return The data rate of the Internet backbone, default is "100Gbps".
+     */
+    const std::string GetInternetBackboneDataRate() const;
+
+    /**
+     * \return The delay of the Internet backbone, default is "6560ns".
+     */
+    const std::string GetInternetBackboneDelay() const;
+
+    /**
+     * \return The ipv4 base address of the Internet backbone, default is "200.0.0.0".
+     */
+    const std::string GetInternetBackboneIpv4Base() const;
+
+    /**
+     * \return The ipv4 network mask of the Internet backbone, default is "255.0.0.0".
+     */
+    const std::string GetInternetBackboneIpv4Mask() const;
 
     /**
      * \return The number of entities in the given entityKey category.
@@ -280,15 +316,57 @@ class ScenarioConfigurationHelper : public Singleton<ScenarioConfigurationHelper
      */
     const std::vector<DoubleVector> GetRegionsOfInterest() const;
 
+    struct SchedulingEventConfig
+    {
+        double time;
+        std::string type;
+        std::string action;
+
+        struct Params
+        {
+            struct Ue
+            {
+                std::string key;
+                uint32_t index;
+            } ue;
+
+            struct CellId
+            {
+                bool isDirectId;
+                uint32_t cellId;
+                std::string key;
+                uint32_t index;
+                bool hasDeviceIndex = false;
+                uint32_t deviceIndex = 0;
+            } cellId;
+        } params;
+    };
+
+    /**
+     * \return a list of scheduling events
+     */
+    const std::vector<SchedulingEventConfig> GetSchedulingEvents() const;
+
     struct RadioMapConfig
     {
         std::string type;
         std::string coordinatesType = "cartesian";
         bool is3d = false;
         bool logGeocentricRem = false;
+        bool aggregateBwps = false;
         uint32_t phyLayerIndex;
-        uint32_t bwpId;
+        std::optional<uint32_t> bwpId;
         std::vector<std::pair<std::string, std::string>> parameters;
+
+        struct NodeSelection
+        {
+            std::string key;
+            int index = 0;
+            int deviceIndex = -1;
+        };
+
+        std::vector<NodeSelection> txNodes;
+        NodeSelection rxNode;
     };
 
     /**
@@ -300,6 +378,11 @@ class ScenarioConfigurationHelper : public Singleton<ScenarioConfigurationHelper
      * \return true if radio maps generation is enabled
      */
     bool GetGenerateRadioMaps() const;
+
+    /**
+     * \return true if simulation should close after radio maps are generated
+     */
+    bool GetCloseAfterRadioMaps() const;
 
     /**
      * \return the number of antennas to be simulated.
@@ -499,6 +582,8 @@ class ScenarioConfigurationHelper : public Singleton<ScenarioConfigurationHelper
     std::vector<std::pair<std::string, Ptr<AttributeValue>>>
         m_staticConfig;               /// cache for ns-3 static config params
     bool m_generateRadioMaps = false; /// toggle for radio map generation
+    bool m_closeAfterRadioMaps = false; /// toggle to close simulation after radio map generation
+    bool m_realTime = false;          /// toggle for unbuffered file output
     std::string m_currentPath;        /// cache for the current path at initialization
 };
 
