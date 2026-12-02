@@ -1,5 +1,6 @@
 #include "scenario.h"
 
+#include "ns3/three-gpp-antenna-model.h"
 #include <ns3/nr-helper.h>
 
 namespace ns3
@@ -211,6 +212,16 @@ Scenario::UpdateAntennaDirectivity(Ptr<NetDevice> dev,
 
     if (!targetFound)
     {
+        // Nothing to point at yet, e.g. a gNB configured before the UEs it looks for exist.
+        // Keep the update alive so the antenna turns as soon as there is a target.
+        Simulator::Schedule(config.precision,
+                            &Scenario::UpdateAntennaDirectivity,
+                            this,
+                            dev,
+                            config,
+                            deviceType,
+                            netId,
+                            model);
         return;
     }
 
@@ -374,7 +385,15 @@ Scenario::RecursiveUpdateAntennaDirectivity(Ptr<Object> antennaObj,
     }
     else if (Ptr<UniformPlanarArray> upa = DynamicCast<UniformPlanarArray>(antennaObj))
     {
-        if (steerArrays)
+        Ptr<const AntennaModel> elem = upa->GetAntennaElement();
+
+        // NR panels are steered electronically by the beamforming, so normally only their
+        // element is pointed. The TR 38.901 sector element has no orientation of its own: its
+        // boresight is the panel's broadside, so pointing it means rotating the panel. Left
+        // alone, the broadside stays on the global x axis, which with geocentric coordinates
+        // points into the sky.
+        const bool fixedElement = DynamicCast<const ThreeGppAntennaModel>(elem) != nullptr;
+        if (steerArrays || fixedElement)
         {
             // TODO verify is correct to set azimuth and elevation here in this way
             upa->SetAlpha(azimuth);
@@ -382,7 +401,6 @@ Scenario::RecursiveUpdateAntennaDirectivity(Ptr<Object> antennaObj,
         }
 
         // Recurse on element
-        Ptr<const AntennaModel> elem = upa->GetAntennaElement();
         if (elem)
         {
             auto elemFactory = NrRadioGeoEnvironmentMapHelper::ConfigureObjectFactory(
