@@ -141,6 +141,8 @@ constexpr int NET_LAYER = 2;
 // constexpr int APP_LAYER = 3;
 constexpr int PROGRESS_REFRESH_INTERVAL_SECONDS = 1;
 
+class EarthOcclusionSpectrumFilter;
+
 class Scenario
 {
   public:
@@ -245,6 +247,12 @@ class Scenario
     void DumpNodeInfo() const;
     void ConfigureSimulator();
     void AttachAllNrUesToGnbs();
+    void AttachToVisibleGnb(Ptr<NrHelper> nrHelper,
+                            Ptr<NetDevice> ueDevice,
+                            NetDeviceContainer allGnbDevices,
+                            Ptr<EarthOcclusionSpectrumFilter> occlusion,
+                            std::string attachMethod,
+                            bool waiting);
     void InitializeIslDelayMode();
     void UpdateIslDelay(uint32_t netId, Ptr<NrPhyLayerConfiguration> config);
     void ConfigureScheduling();

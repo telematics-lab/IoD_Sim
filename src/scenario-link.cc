@@ -1,3 +1,4 @@
+#include "helper/earth-occlusion-spectrum-filter.h"
 #include "helper/nr-radio-geo-environment-map-helper.h"
 #include "scenario.h"
 
@@ -596,27 +597,12 @@ Scenario::AttachAllNrUesToGnbs()
         NS_LOG_INFO("Attaching " << ueDevices.GetN()
                                  << " UE devices to gNBs using method: " << attachMethod);
 
-        if (attachMethod == "closest")
+        if (attachMethod == "closest" || attachMethod == "max-rsrp")
         {
-            nrHelper->AttachToClosestGnb(ueDevices, allGnbDevices);
-        }
-        else if (attachMethod == "max-rsrp")
-        {
-            // Workaround for segfault in NrHelper::AttachToMaxRsrpGnb(container)
-            // The helper captures an iterator to the container, which becomes invalid if the
-            // container is destroyed. We create a persistent container for each UE to ensure
-            // validity.
+            auto occlusion = CreateObject<EarthOcclusionSpectrumFilter>();
             for (auto i = ueDevices.Begin(); i != ueDevices.End(); ++i)
             {
-                Ptr<NetDevice> ueDevice = *i;
-                // Create a persistent container using shared_ptr and store it in the list
-                // This ensures automatic deallocation when Scenario is destroyed.
-                auto persistentContainer = std::make_shared<NetDeviceContainer>(ueDevice);
-                m_persistentContainers.push_back(persistentContainer);
-
-                // We call the container overload with a single device.
-                // The helper will schedule the attachment.
-                nrHelper->AttachToMaxRsrpGnb(*persistentContainer, allGnbDevices);
+                AttachToVisibleGnb(nrHelper, *i, allGnbDevices, occlusion, attachMethod, false);
             }
         }
         else if (attachMethod == "none")
@@ -724,6 +710,87 @@ struct TableEntry
     double minSinr;
 };
 
+/**
+ * @return the gNBs whose line of sight towards the UE does not cross the Earth, i.e. the
+ *         ones the EarthOcclusionSpectrumFilter lets the UE hear (all of them if it is
+ *         disabled or the nodes are not geocentric)
+ */
+static NetDeviceContainer
+GetVisibleGnbDevices(Ptr<NetDevice> ueDevice,
+                     const NetDeviceContainer& allGnbDevices,
+                     Ptr<EarthOcclusionSpectrumFilter> occlusion)
+{
+    auto ueMobility = ueDevice->GetNode()->GetObject<MobilityModel>();
+    NetDeviceContainer visibleGnbDevices;
+    for (auto g = allGnbDevices.Begin(); g != allGnbDevices.End(); ++g)
+    {
+        if (!occlusion->IsOccluded(ueMobility, (*g)->GetNode()->GetObject<MobilityModel>()))
+        {
+            visibleGnbDevices.Add(*g);
+        }
+    }
+    return visibleGnbDevices;
+}
+
+void
+Scenario::AttachToVisibleGnb(Ptr<NrHelper> nrHelper,
+                             Ptr<NetDevice> ueDevice,
+                             NetDeviceContainer allGnbDevices,
+                             Ptr<EarthOcclusionSpectrumFilter> occlusion,
+                             std::string attachMethod,
+                             bool waiting)
+{
+    // Both methods can pick a satellite below the horizon: the closest gNB may be hidden when
+    // none is in sight, and NrInitialAssociation computes the RSRP straight from the channel
+    // models, which clamp negative elevations. The EarthOcclusionSpectrumFilter then drops its
+    // signalling, leaving the UE camped forever on a cell it never hears. Only offer them the
+    // gNBs in line of sight, and while there is none keep searching, as a real UE does, until
+    // one rises.
+    const auto ueId = ueDevice->GetNode()->GetId();
+    NetDeviceContainer visibleGnbDevices = GetVisibleGnbDevices(ueDevice, allGnbDevices, occlusion);
+
+    if (visibleGnbDevices.GetN() == 0)
+    {
+        if (!waiting)
+        {
+            NS_LOG_WARN("No gNB in line of sight of UE node "
+                        << ueId << ", deferring its attachment until one is");
+        }
+        Simulator::Schedule(MilliSeconds(100),
+                            &Scenario::AttachToVisibleGnb,
+                            this,
+                            nrHelper,
+                            ueDevice,
+                            allGnbDevices,
+                            occlusion,
+                            attachMethod,
+                            true);
+        return;
+    }
+
+    if (waiting)
+    {
+        NS_LOG_INFO("gNB in line of sight of UE node " << ueId << ", attaching it");
+    }
+
+    if (attachMethod == "closest")
+    {
+        nrHelper->AttachToClosestGnb(NetDeviceContainer(ueDevice), visibleGnbDevices);
+        return;
+    }
+
+    // Workaround for segfault in NrHelper::AttachToMaxRsrpGnb(container)
+    // The helper captures an iterator to the container, which becomes invalid if the
+    // container is destroyed. We create a persistent container for each UE to ensure
+    // validity.
+    auto persistentContainer = std::make_shared<NetDeviceContainer>(ueDevice);
+    m_persistentContainers.push_back(persistentContainer);
+
+    // We call the container overload with a single device.
+    // The helper will schedule the attachment.
+    nrHelper->AttachToMaxRsrpGnb(*persistentContainer, visibleGnbDevices);
+}
+
 void
 Scenario::PeriodicSinrDistanceAttachmentCheck(Ptr<NrHelper> nrHelper,
                                               NetDeviceContainer ueDevices,
@@ -746,6 +813,7 @@ Scenario::PeriodicSinrDistanceAttachmentCheck(Ptr<NrHelper> nrHelper,
     }
 
     bool anyUnattached = false;
+    auto occlusion = CreateObject<EarthOcclusionSpectrumFilter>();
 
     for (uint32_t i = 0; i < ueDevices.GetN(); ++i)
     {
@@ -764,9 +832,16 @@ Scenario::PeriodicSinrDistanceAttachmentCheck(Ptr<NrHelper> nrHelper,
         Ptr<NrGnbNetDevice> bestGnb = nullptr;
         double bestSnr = -std::numeric_limits<double>::infinity();
 
-        for (uint32_t k = 0; k < allGnbDevices.GetN(); ++k)
+        // The SINR is estimated outside the spectrum channel, so the gNBs hidden by the Earth
+        // must be left out here: as candidates, since the EarthOcclusionSpectrumFilter drops
+        // their signalling, and as interferers, since it drops their signals too. A UE with
+        // none in sight stays unattached until a later check.
+        NetDeviceContainer visibleGnbDevices =
+            GetVisibleGnbDevices(ueDevice, allGnbDevices, occlusion);
+
+        for (uint32_t k = 0; k < visibleGnbDevices.GetN(); ++k)
         {
-            Ptr<NetDevice> gnbDev = allGnbDevices.Get(k);
+            Ptr<NetDevice> gnbDev = visibleGnbDevices.Get(k);
             Ptr<NrGnbNetDevice> gnbNetDev = gnbDev->GetObject<NrGnbNetDevice>();
             Ptr<MobilityModel> gnbMobility = gnbDev->GetNode()->GetObject<MobilityModel>();
             double distance = ueMobility->GetDistanceFrom(gnbMobility);
@@ -792,7 +867,7 @@ Scenario::PeriodicSinrDistanceAttachmentCheck(Ptr<NrHelper> nrHelper,
             {
                 Ptr<NrRadioGeoEnvironmentMapHelper> remHelper =
                     CreateObject<NrRadioGeoEnvironmentMapHelper>();
-                remHelper->SetInterferers(allGnbDevices, bwpId);
+                remHelper->SetInterferers(visibleGnbDevices, bwpId);
                 double estimatedSnr = remHelper->GetSnr(ueDevice, gnbDev, bwpId, true);
                 if (estimatedSnr >= minSinrRequired && estimatedSnr > bestSnr)
                 {

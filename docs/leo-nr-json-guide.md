@@ -171,6 +171,30 @@ For Multibeam Scenarios created by adding more gNB devices on the same node, for
 }
 ```
 
+#### Earth occlusion filter
+
+Every NR channel drops a transmission towards a receiver when the straight line between the two crosses the Earth, before the channel runs the propagation, fast fading and interference models on it. Without it, each satellite gNB would reach every UE on the planet: the 3GPP NTN models clamp negative elevation angles to 10°, so a satellite on the other side of the Earth would be processed as if it were just above the horizon. Since only a few percent of a LEO constellation is visible from any point on the ground, the filter is what keeps the running time growing with the number of links in view rather than with the number of satellites times the number of UEs.
+
+The filter only applies when both ends use a geocentric mobility model (LEO satellites and vehicles on Earth); links between nodes in local cartesian coordinates are never filtered. It is enabled by default and configured with:
+
+| Attribute | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `ns3::EarthOcclusionSpectrumFilter::Enabled` | bool | `true` | Drop transmissions whose line of sight crosses the Earth. Set to `false` to deliver every transmission to every receiver (much slower). |
+| `ns3::EarthOcclusionSpectrumFilter::Margin` | double | `1000` | How deep (in meters) below the Earth surface the line of sight must pass for the link to be considered occluded. Keeps terminals slightly below the geometric horizon, and nearby ground nodes, connected. |
+
+```json
+{
+  "name": "ns3::EarthOcclusionSpectrumFilter::Enabled",
+  "value": true
+},
+{
+  "name": "ns3::EarthOcclusionSpectrumFilter::Margin",
+  "value": 1000.0
+}
+```
+
+The same visibility check is applied to the candidates of every [`attachMethod`](#attachmethod).
+
 ## World Configuration
 
 ### `world.size`
@@ -212,9 +236,9 @@ In the `phyLayer` settings, we can configure a physical layer of type `nr` which
 **Options:** `closest`, `max-rsrp`, `sinr-distance-dynamic`, `none`
 **Default:** `max-rsrp`
 **Description:** Method used to attach UEs to gNBs.
-- `closest`: Attaches the UE to the geographically closest gNB.
-- `max-rsrp`: Attaches the UE to the gNB with the strongest signal (RSRP).
-- `sinr-distance-dynamic`: Dynamically attaches the UE in the background to the first gNB that satisfies the minimum SINR requirements for the distance, checking every second. It relies on the `DistanceSinrTable` parameter defined in the handover configuration. `NrSinrDistanceHandoverAlgorithm` should be used.
+- `closest`: Attaches the UE to the geographically closest gNB. When the [Earth occlusion filter](#earth-occlusion-filter) is enabled, only the gNBs in line of sight of the UE are considered. A UE with no gNB in line of sight logs a warning and keeps checking every 100 ms, attaching to the closest visible gNB as soon as one rises above its horizon.
+- `max-rsrp`: Attaches the UE to the gNB with the strongest signal (RSRP). When the [Earth occlusion filter](#earth-occlusion-filter) is enabled, only the gNBs in line of sight of the UE at attach time are considered. A UE with no gNB in line of sight logs a warning and keeps checking every 100 ms, attaching to the strongest visible gNB as soon as one rises above its horizon.
+- `sinr-distance-dynamic`: Dynamically attaches the UE in the background to the first gNB that satisfies the minimum SINR requirements for the distance, checking every second. It relies on the `DistanceSinrTable` parameter defined in the handover configuration. `NrSinrDistanceHandoverAlgorithm` should be used. When the [Earth occlusion filter](#earth-occlusion-filter) is enabled, only the gNBs in line of sight of the UE are considered, both as candidates and as interferers in the SINR estimate; a UE with none in sight stays unattached until a later check.
 - `none`: Does not perform attachment.
 
 ### `advancedOptions`

@@ -19,6 +19,8 @@
 
 #include "scenario-configuration-helper.h"
 
+#include "../../helper/earth-occlusion-spectrum-filter.h"
+
 #include <ns3/boolean.h>
 #include <ns3/cc-bwp-helper.h>
 #include <ns3/double.h>
@@ -244,6 +246,17 @@ NrPhySimulationHelper::CreateChannel(
     }
 
     nrChannel->AssignChannelsToBands(refBands, channelConfigFlags);
+
+    for (const auto& band : opBands)
+    {
+        for (const auto& cc : band.m_cc)
+        {
+            for (const auto& bwp : cc->m_bwp)
+            {
+                EarthOcclusionSpectrumFilter::Install(bwp->GetChannel());
+            }
+        }
+    }
     m_channelsBands.push_back(std::move(opBands));
 }
 

@@ -111,6 +111,7 @@ set(source_files
   entity/zsp-list.cc
   entity/leo-sat-list.cc
   helper/app-statistics-helper.cc
+  helper/earth-occlusion-spectrum-filter.cc
   helper/debug-helper.h
   helper/three-dimensional-rem-helper.cc
   helper/nr-radio-geo-environment-map-helper.cc
@@ -244,6 +245,7 @@ set(header_files
   entity/zsp-list.h
   entity/leo-sat-list.h
   helper/app-statistics-helper.h
+  helper/earth-occlusion-spectrum-filter.h
   helper/debug-helper.h
   helper/three-dimensional-rem-helper.h
   helper/nr-radio-geo-environment-map-helper.h
