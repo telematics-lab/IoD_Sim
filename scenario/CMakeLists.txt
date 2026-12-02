@@ -64,11 +64,11 @@ set(Tests
   taxi-all-example-trace.json
 )
 
-set(exec ${CMAKE_SOURCE_DIR}/ns3/build/ns3.48-scenario-debug)
-
 foreach(test ${Tests})
   get_filename_component (TName ${test} NAME_WE)
   set(config ${CMAKE_SOURCE_DIR}/scenario/${test})
-  add_test(NAME ${TName} COMMAND ${exec} --config=${config})
+  add_test(NAME ${TName}
+           COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_SOURCE_DIR}/ns3/build
+                   -DCONFIG=${config} -P ${CMAKE_CURRENT_SOURCE_DIR}/run-scenario.cmake)
   set_tests_properties(${TName} PROPERTIES TIMEOUT 0)
 endforeach()
