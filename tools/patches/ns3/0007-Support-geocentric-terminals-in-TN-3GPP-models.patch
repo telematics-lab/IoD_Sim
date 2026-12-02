@@ -1,0 +1,276 @@
+From d2e258f8773f9731d853bbde048d4ff746d9b470 Mon Sep 17 00:00:00 2001
+From: dpugliese6 <daniele.pugliese@poliba.it>
+Date: Tue, 3 Nov 2026 11:25:21 +0000
+Subject: [PATCH] propagation, spectrum: Support geocentric terminals in TN
+ 3GPP models
+
+The terrestrial TR 38.901 models (pathloss, LOS probability, O2I and the
+fast-fading LSP tables) take the 2D distance from the x and y coordinates
+and the antenna heights from z. Geocentric mobility models return ECEF
+(or projected) coordinates from GetPosition(), so a UMa or RMa link
+between two of them silently used ECEF z, millions of metres, as height.
+
+Add ThreeGppChannelConditionModel::GetTerrestrialFramePositions, which
+maps two geocentric terminals onto the planar frame those formulas
+assume: geographic altitudes as heights and d2D = sqrt(d3D^2 - dh^2)
+from the true ECEF distance. Planar models are returned unchanged, and
+the NTN models, which already work on geocentric positions, do not use it.
+---
+ .../model/channel-condition-model.cc          | 54 +++++++++++++++----
+ .../model/channel-condition-model.h           | 20 +++++++
+ .../model/three-gpp-propagation-loss-model.cc | 23 ++++----
+ src/spectrum/model/three-gpp-channel-model.cc | 11 ++--
+ 4 files changed, 82 insertions(+), 26 deletions(-)
+
+diff --git a/src/propagation/model/channel-condition-model.cc b/src/propagation/model/channel-condition-model.cc
+index e6186bc3f..c7c3c063d 100644
+--- a/src/propagation/model/channel-condition-model.cc
++++ b/src/propagation/model/channel-condition-model.cc
+@@ -448,7 +448,8 @@ ThreeGppChannelConditionModel::ComputeO2i(Ptr<const MobilityModel> a,
+ 
+     if (m_linkO2iConditionToAntennaHeight)
+     {
+-        if (std::min(a->GetPosition().z, b->GetPosition().z) == 1.5)
++        auto [aPos, bPos] = GetTerrestrialFramePositions(a, b);
++        if (std::min(aPos.z, bPos.z) == 1.5)
+         {
+             return ChannelCondition::O2iConditionValue::O2O;
+         }
+@@ -558,6 +559,27 @@ ThreeGppChannelConditionModel::Calculate2dDistance(const Vector& a, const Vector
+     return distance2D;
+ }
+ 
++std::pair<Vector, Vector>
++ThreeGppChannelConditionModel::GetTerrestrialFramePositions(Ptr<const MobilityModel> a,
++                                                            Ptr<const MobilityModel> b)
++{
++    auto aGeo = DynamicCast<const GeocentricMobilityModel>(a);
++    auto bGeo = DynamicCast<const GeocentricMobilityModel>(b);
++    if (!aGeo || !bGeo)
++    {
++        return {a->GetPosition(), b->GetPosition()};
++    }
++
++    const double hA = aGeo->GetPosition(PositionType::GEOGRAPHIC).z;
++    const double hB = bGeo->GetPosition(PositionType::GEOGRAPHIC).z;
++    const double distance3D = CalculateDistance(aGeo->GetPosition(PositionType::GEOCENTRIC),
++                                                bGeo->GetPosition(PositionType::GEOCENTRIC));
++    const double deltaH = hA - hB;
++    const double distance2D = std::sqrt(std::max(0.0, distance3D * distance3D - deltaH * deltaH));
++
++    return {Vector(0.0, 0.0, hA), Vector(distance2D, 0.0, hB)};
++}
++
+ uint32_t
+ ThreeGppChannelConditionModel::GetKey(Ptr<const MobilityModel> a, Ptr<const MobilityModel> b)
+ {
+@@ -622,8 +644,10 @@ double
+ ThreeGppRmaChannelConditionModel::ComputePlos(Ptr<const MobilityModel> a,
+                                               Ptr<const MobilityModel> b) const
+ {
++    auto [aPos, bPos] = GetTerrestrialFramePositions(a, b);
++
+     // compute the 2D distance between a and b
+-    double distance2D = Calculate2dDistance(a->GetPosition(), b->GetPosition());
++    double distance2D = Calculate2dDistance(aPos, bPos);
+ 
+     // NOTE: no indication is given about the heights of the BS and the UT used
+     // to derive the LOS probability
+@@ -669,11 +693,13 @@ double
+ ThreeGppUmaChannelConditionModel::ComputePlos(Ptr<const MobilityModel> a,
+                                               Ptr<const MobilityModel> b) const
+ {
++    auto [aPos, bPos] = GetTerrestrialFramePositions(a, b);
++
+     // compute the 2D distance between a and b
+-    double distance2D = Calculate2dDistance(a->GetPosition(), b->GetPosition());
++    double distance2D = Calculate2dDistance(aPos, bPos);
+ 
+     // retrieve h_UT, it should be smaller than 23 m
+-    double h_UT = std::min(a->GetPosition().z, b->GetPosition().z);
++    double h_UT = std::min(aPos.z, bPos.z);
+     if (h_UT > 23.0)
+     {
+         NS_LOG_WARN(
+@@ -681,7 +707,7 @@ ThreeGppUmaChannelConditionModel::ComputePlos(Ptr<const MobilityModel> a,
+     }
+ 
+     // retrieve h_BS, it should be equal to 25 m
+-    double h_BS = std::max(a->GetPosition().z, b->GetPosition().z);
++    double h_BS = std::max(aPos.z, bPos.z);
+     if (h_BS != 25.0)
+     {
+         NS_LOG_WARN("The LOS probability was derived assuming BS antenna heights of 25 m (see TR "
+@@ -741,15 +767,17 @@ double
+ ThreeGppUmiStreetCanyonChannelConditionModel::ComputePlos(Ptr<const MobilityModel> a,
+                                                           Ptr<const MobilityModel> b) const
+ {
++    auto [aPos, bPos] = GetTerrestrialFramePositions(a, b);
++
+     // compute the 2D distance between a and b
+-    double distance2D = Calculate2dDistance(a->GetPosition(), b->GetPosition());
++    double distance2D = Calculate2dDistance(aPos, bPos);
+ 
+     // NOTE: no indication is given about the UT height used to derive the
+     // LOS probability
+ 
+     // h_BS should be equal to 10 m. We check if at least one of the two
+     // nodes has height equal to 10 m
+-    if (a->GetPosition().z != 10.0 && b->GetPosition().z != 10.0)
++    if (aPos.z != 10.0 && bPos.z != 10.0)
+     {
+         NS_LOG_WARN("The LOS probability was derived assuming BS antenna heights of 10 m (see TR "
+                     "38.901, Table 7.4.2-1)");
+@@ -796,14 +824,16 @@ double
+ ThreeGppIndoorMixedOfficeChannelConditionModel::ComputePlos(Ptr<const MobilityModel> a,
+                                                             Ptr<const MobilityModel> b) const
+ {
++    auto [aPos, bPos] = GetTerrestrialFramePositions(a, b);
++
+     // compute the 2D distance between a and b
+-    double distance2D = Calculate2dDistance(a->GetPosition(), b->GetPosition());
++    double distance2D = Calculate2dDistance(aPos, bPos);
+ 
+     // NOTE: no indication is given about the UT height used to derive the
+     // LOS probability
+ 
+     // retrieve h_BS, it should be equal to 3 m
+-    double h_BS = std::max(a->GetPosition().z, b->GetPosition().z);
++    double h_BS = std::max(aPos.z, bPos.z);
+     if (h_BS != 3.0)
+     {
+         NS_LOG_WARN("The LOS probability was derived assuming BS antenna heights of 3 m (see TR "
+@@ -855,14 +885,16 @@ double
+ ThreeGppIndoorOpenOfficeChannelConditionModel::ComputePlos(Ptr<const MobilityModel> a,
+                                                            Ptr<const MobilityModel> b) const
+ {
++    auto [aPos, bPos] = GetTerrestrialFramePositions(a, b);
++
+     // compute the 2D distance between a and b
+-    double distance2D = Calculate2dDistance(a->GetPosition(), b->GetPosition());
++    double distance2D = Calculate2dDistance(aPos, bPos);
+ 
+     // NOTE: no indication is given about the UT height used to derive the
+     // LOS probability
+ 
+     // retrieve h_BS, it should be equal to 3 m
+-    double h_BS = std::max(a->GetPosition().z, b->GetPosition().z);
++    double h_BS = std::max(aPos.z, bPos.z);
+     if (h_BS != 3.0)
+     {
+         NS_LOG_WARN("The LOS probability was derived assuming BS antenna heights of 3 m (see TR "
+diff --git a/src/propagation/model/channel-condition-model.h b/src/propagation/model/channel-condition-model.h
+index 6c5814009..ef47ac4a7 100644
+--- a/src/propagation/model/channel-condition-model.h
++++ b/src/propagation/model/channel-condition-model.h
+@@ -494,6 +494,26 @@ class ThreeGppChannelConditionModel : public ChannelConditionModel
+      */
+     static double Calculate2dDistance(const Vector& a, const Vector& b);
+ 
++    /**
++     * @brief Positions of a and b in the planar frame the terrestrial 3GPP models assume
++     *
++     * The TR 38.901 terrestrial formulas take the 2D distance from the x and y
++     * coordinates and the antenna heights from z. That only holds for planar
++     * mobility models: for geocentric ones GetPosition() returns ECEF (or projected)
++     * coordinates, whose z is not a height. When both ends are geocentric, the
++     * returned pair is (0, 0, hA) and (d2D, 0, hB), with hA and hB the geographic
++     * altitudes and d2D chosen so that the 3D distance is the true ECEF one,
++     * d2D = sqrt(d3D^2 - (hA - hB)^2). Otherwise it is the pair of GetPosition().
++     *
++     * Only distances and heights are meaningful in that frame, not directions.
++     *
++     * @param a the first mobility model
++     * @param b the second mobility model
++     * @return the positions of a and b, in this order
++     */
++    static std::pair<Vector, Vector> GetTerrestrialFramePositions(Ptr<const MobilityModel> a,
++                                                                  Ptr<const MobilityModel> b);
++
+   protected:
+     void DoDispose() override;
+ 
+diff --git a/src/propagation/model/three-gpp-propagation-loss-model.cc b/src/propagation/model/three-gpp-propagation-loss-model.cc
+index 14df7e6c5..980e427fd 100644
+--- a/src/propagation/model/three-gpp-propagation-loss-model.cc
++++ b/src/propagation/model/three-gpp-propagation-loss-model.cc
+@@ -137,8 +137,7 @@ std::tuple<double, double, double, double>
+ GetBsUtDistancesAndHeights(ns3::Ptr<const ns3::MobilityModel> a,
+                            ns3::Ptr<const ns3::MobilityModel> b)
+ {
+-    auto aPos = a->GetPosition();
+-    auto bPos = b->GetPosition();
++    auto [aPos, bPos] = ns3::ThreeGppChannelConditionModel::GetTerrestrialFramePositions(a, b);
+     double distance2D = ns3::ThreeGppChannelConditionModel::Calculate2dDistance(aPos, bPos);
+     double distance3D = ns3::CalculateDistance(aPos, bPos);
+     double hBs = std::max(aPos.z, bPos.z);
+@@ -1069,11 +1068,13 @@ ThreeGppRmaPropagationLossModel::GetShadowingStd(Ptr<MobilityModel> a,
+ 
+     if (cond == ChannelCondition::LosConditionValue::LOS)
+     {
++        auto [aPos, bPos] = ThreeGppChannelConditionModel::GetTerrestrialFramePositions(a, b);
++
+         // compute the 2D distance between the two nodes
+-        double distance2d = Calculate2dDistance(a->GetPosition(), b->GetPosition());
++        double distance2d = Calculate2dDistance(aPos, bPos);
+ 
+         // compute the breakpoint distance (see 3GPP TR 38.901, Table 7.4.1-1, note 5)
+-        double distanceBp = GetBpDistance(m_frequency, a->GetPosition().z, b->GetPosition().z);
++        double distanceBp = GetBpDistance(m_frequency, aPos.z, bPos.z);
+ 
+         if (distance2d <= distanceBp)
+         {
+@@ -1449,9 +1450,10 @@ ThreeGppUmiStreetCanyonPropagationLossModel::GetLossLos(Ptr<MobilityModel> a,
+ {
+     NS_LOG_FUNCTION(this);
+ 
+-    double distance2D = Calculate2dDistance(a->GetPosition(), b->GetPosition());
+-    double distance3D = CalculateDistance(a->GetPosition(), b->GetPosition());
+-    auto [hBs, hUt] = GetBsUtHeightsUmiStreetCanyon(a->GetPosition().z, b->GetPosition().z);
++    auto [aPos, bPos] = ThreeGppChannelConditionModel::GetTerrestrialFramePositions(a, b);
++    double distance2D = Calculate2dDistance(aPos, bPos);
++    double distance3D = CalculateDistance(aPos, bPos);
++    auto [hBs, hUt] = GetBsUtHeightsUmiStreetCanyon(aPos.z, bPos.z);
+ 
+     // check if hBS and hUT are within the validity range
+     if (hUt < 1.5 || hUt >= 10.0)
+@@ -1512,9 +1514,10 @@ ThreeGppUmiStreetCanyonPropagationLossModel::GetLossNlos(Ptr<MobilityModel> a,
+ {
+     NS_LOG_FUNCTION(this);
+ 
+-    double distance2D = Calculate2dDistance(a->GetPosition(), b->GetPosition());
+-    double distance3D = CalculateDistance(a->GetPosition(), b->GetPosition());
+-    auto [hBs, hUt] = GetBsUtHeightsUmiStreetCanyon(a->GetPosition().z, b->GetPosition().z);
++    auto [aPos, bPos] = ThreeGppChannelConditionModel::GetTerrestrialFramePositions(a, b);
++    double distance2D = Calculate2dDistance(aPos, bPos);
++    double distance3D = CalculateDistance(aPos, bPos);
++    auto [hBs, hUt] = GetBsUtHeightsUmiStreetCanyon(aPos.z, bPos.z);
+ 
+     // check if hBS and hUT are within the validity range
+     if (hUt < 1.5 || hUt >= 10.0)
+diff --git a/src/spectrum/model/three-gpp-channel-model.cc b/src/spectrum/model/three-gpp-channel-model.cc
+index 6aedeb7a2..8b0566de5 100644
+--- a/src/spectrum/model/three-gpp-channel-model.cc
++++ b/src/spectrum/model/three-gpp-channel-model.cc
+@@ -1274,12 +1274,13 @@ ThreeGppChannelModel::GetThreeGppTable(Ptr<const MobilityModel> aMob,
+     NS_LOG_FUNCTION(this);
+ 
+     // NOTE we assume hUT = min (height(a), height(b)) and
+-    // hBS = max (height (a), height (b))
+-    double hUT = std::min(aMob->GetPosition().z, bMob->GetPosition().z);
+-    double hBS = std::max(aMob->GetPosition().z, bMob->GetPosition().z);
++    // hBS = max (height (a), height (b)). Heights and the 2D distance are taken in the
++    // planar frame of the terrestrial models, which handles geocentric mobility too.
++    auto [aPos, bPos] = ThreeGppChannelConditionModel::GetTerrestrialFramePositions(aMob, bMob);
++    double hUT = std::min(aPos.z, bPos.z);
++    double hBS = std::max(aPos.z, bPos.z);
+ 
+-    double distance2D = sqrt(pow(aMob->GetPosition().x - bMob->GetPosition().x, 2) +
+-                             pow(aMob->GetPosition().y - bMob->GetPosition().y, 2));
++    double distance2D = ThreeGppChannelConditionModel::Calculate2dDistance(aPos, bPos);
+ 
+     double fcGHz = m_frequency / 1.0e9;
+     Ptr<ParamsTable> table3gpp = Create<ParamsTable>();
+-- 
+2.48.1
+

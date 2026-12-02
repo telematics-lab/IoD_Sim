@@ -1,0 +1,63 @@
+From ab38c105ec9a5db5a5295527efc3590a16819aa3 Mon Sep 17 00:00:00 2001
+From: dpugliese6 <daniele.pugliese@poliba.it>
+Date: Tue, 3 Nov 2026 11:25:21 +0000
+Subject: [PATCH] nr-initial-association: Rank cells on their own best beam
+
+ComputeMaxRsrp kept the strongest beam in lsps.maxPsdFound, which is
+shared by all the gNBs of the search so that the UE panel is chosen
+across them. It also used that running maximum as the gNB's own beam
+power: every gNB inherited the beam gain of the gNBs evaluated before
+it, so cells were ranked by their order more than by their signal, and
+a sector could win on its back lobe. The best beam of a gNB was also
+recorded only when it beat that global maximum.
+
+Track the best beam and power of each gNB separately, and keep the
+shared maximum for the panel selection only.
+---
+ model/nr-initial-association.cc | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/model/nr-initial-association.cc b/model/nr-initial-association.cc
+index 61071b3f..306fe4ef 100644
+--- a/model/nr-initial-association.cc
++++ b/model/nr-initial-association.cc
+@@ -374,6 +374,11 @@ NrInitialAssociation::ComputeMaxRsrp(const Ptr<NetDevice>& gnbDevice, LocalSearc
+     }
+ 
+     auto gnbTxPower = DynamicCast<NrGnbNetDevice>(gnbDevice)->GetPhy(0)->GetTxPower();
++    // The best beam and power are tracked for this gNB alone: they make its RSRP. Only the
++    // UE panel is chosen across all the gNBs, so only that one uses the running maximum in
++    // lsps. Sharing the maximum would give every gNB at least the beam gain of the gNBs
++    // evaluated before it, ranking cells by their order rather than by their signal.
++    double gnbMaxPsd = 0.0;
+     for (size_t k = 0; k < antennas.ueArrayModel.size(); k++)
+     {
+         for (size_t j = 0; j < m_rowBeamAngles.size(); j++)
+@@ -396,10 +401,14 @@ NrInitialAssociation::ComputeMaxRsrp(const Ptr<NetDevice>& gnbDevice, LocalSearc
+                     continue;
+                 }
+                 auto eng = gnbTxPower * ComputeRxPsd(rxParam);
++                if (eng > gnbMaxPsd)
++                {
++                    gnbMaxPsd = eng;
++                    bfAngles = {m_rowBeamAngles[j], m_colBeamAngles[i]};
++                }
+                 if (eng > lsps.maxPsdFound)
+                 {
+                     lsps.maxPsdFound = eng;
+-                    bfAngles = {m_rowBeamAngles[j], m_colBeamAngles[i]};
+                     activePanelIndex =
+                         k; // active panel has to be update to K as better beam has found
+                 }
+@@ -410,7 +419,7 @@ NrInitialAssociation::ComputeMaxRsrp(const Ptr<NetDevice>& gnbDevice, LocalSearc
+         chParams.pathLossModel->CalcRxPower(0, mobility.gnbMobility, mobility.ueMobility);
+     m_bestBfVectors.push_back(bfAngles);
+     SetUeActivePanel(activePanelIndex);
+-    return pow(10.0, attenuation / 10.0) * lsps.maxPsdFound;
++    return pow(10.0, attenuation / 10.0) * gnbMaxPsd;
+ }
+ 
+ double
+-- 
+2.48.1
+

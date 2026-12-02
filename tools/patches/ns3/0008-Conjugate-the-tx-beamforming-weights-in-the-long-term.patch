@@ -1,0 +1,72 @@
+From d4ecd07ea318e4bbdb320f6a526b1f2c0b57e51c Mon Sep 17 00:00:00 2001
+From: dpugliese6 <daniele.pugliese@poliba.it>
+Date: Tue, 3 Nov 2026 11:25:21 +0000
+Subject: [PATCH] spectrum: Conjugate the tx beamforming weights in the long
+ term
+
+The long term was uW^H * H * sW, with H built from array responses
+exp(j 2 pi k.d) on both sides. One beamforming vector serves an array
+both as transmitter and receiver (the gNB receives the UL on its DL
+beam), so no single phase convention for that vector can be coherent at
+both ends: built transmit-style, the receive side is mirrored, and
+built as a steering vector (as nr's DirectPath and Directional vectors
+are) the transmit side is. Off broadside a 4x8 gNB panel lost up to
+~30 dB of its 15 dB array gain; at broadside all phases vanish, which
+is why it went unnoticed.
+
+Treat the vectors as steering vectors and match both ends: uW^H * H *
+conj(sW). Single-element arrays are unaffected, and codebook searches
+stay self-consistent since the conjugate of a DFT beam is in the same
+codebook.
+---
+ ...ree-gpp-spectrum-propagation-loss-model.cc | 19 ++++++++++++++-----
+ 1 file changed, 14 insertions(+), 5 deletions(-)
+
+diff --git a/src/spectrum/model/three-gpp-spectrum-propagation-loss-model.cc b/src/spectrum/model/three-gpp-spectrum-propagation-loss-model.cc
+index b21b9b2e7..2c27c2919 100644
+--- a/src/spectrum/model/three-gpp-spectrum-propagation-loss-model.cc
++++ b/src/spectrum/model/three-gpp-spectrum-propagation-loss-model.cc
+@@ -158,18 +158,27 @@ ThreeGppSpectrumPropagationLossModel::CalcLongTerm(
+     Ptr<MatrixBasedChannelModel::Complex3DVector> longTerm =
+         Create<MatrixBasedChannelModel::Complex3DVector>(uPorts, sPorts, numClusters);
+ 
+-    // Calculate the long term uW^H * Husn * sW for each port pair and cluster;
++    // Calculate the long term uW^H * Husn * conj(sW) for each port pair and cluster;
+     // the result is a matrix with dimensions #uPorts, #sPorts, #clusters.
+     //
++    // A beamforming vector is the steering vector of the direction it points at,
++    // w = a(k) = exp(j 2 pi k . d) with the same sign as the channel's array response,
++    // and the same vector serves an array both as transmitter and as receiver
++    // (reciprocity: a gNB uses its DL beam to receive the UL). Matched filtering then
++    // takes a^H on the receive side and conj(a) on the transmit side, so both ends
++    // combine coherently in both link directions. Using sW unconjugated would be
++    // coherent only when the vector is built transmit-style, and the receive side
++    // would then be mirrored: the two ends cannot both be right with one vector.
++    //
+     // The element walk within a port is the same for every port (sub-array
+     // partition model, see PortElementOffsets), so precompute it once per
+     // side. This also keeps the inner loops free of the row-hop bookkeeping.
+     const std::vector<size_t> sOffsets = PortElementOffsets(sAnt);
+     const std::vector<size_t> uOffsets = PortElementOffsets(uAnt);
+ 
+-    // Copy the beamforming weights into plain vectors, with the rx side
+-    // already conjugated, so the inner loops use indexed loads instead of
+-    // a ValArray accessor and a std::conj per element.
++    // Copy the beamforming weights into plain vectors, both already conjugated
++    // (see above), so the inner loops use indexed loads instead of a ValArray
++    // accessor and a std::conj per element.
+     // Note that the weight of a port's i-th element is indexed by the same
+     // array offset as the element itself, per the sub-array partition model.
+     std::vector<std::complex<double>> uWeightsConj(uW.GetSize());
+@@ -180,7 +189,7 @@ ThreeGppSpectrumPropagationLossModel::CalcLongTerm(
+     std::vector<std::complex<double>> sWeights(sW.GetSize());
+     for (size_t k = 0; k < sW.GetSize(); ++k)
+     {
+-        sWeights[k] = sW[k];
++        sWeights[k] = std::conj(sW[k]);
+     }
+ 
+     // Each cluster page of the channel matrix is column-major: element
+-- 
+2.48.1
+
