@@ -217,28 +217,6 @@ In the `phyLayer` settings, we can configure a physical layer of type `nr` which
 - `sinr-distance-dynamic`: Dynamically attaches the UE in the background to the first gNB that satisfies the minimum SINR requirements for the distance, checking every second. It relies on the `DistanceSinrTable` parameter defined in the handover configuration. `NrSinrDistanceHandoverAlgorithm` should be used.
 - `none`: Does not perform attachment.
 
-Whatever the method, a UE device is only offered the gNBs it can hear: those transmitting on its own spectrum channel (`channelId`, `channelBands`). This matters as soon as one NR layer carries more than one channel, e.g. a satellite network and a terrestrial one: without it, `closest` would attach a terrestrial UE to the nearest satellite, and `max-rsrp` would configure it with another network's numerology. A UE channel that no gNB transmits on is a fatal error.
-
-### `initialAssociation`
-**Optional**
-**Type:** `object`
-**Description:** Beam sweep of the `max-rsrp` initial access. For each candidate cell, the UE estimates the RSRP of every Kronecker beam of the gNB panel built from one row angle and one column angle, and camps on the cell with the best one. NR's default sweep is a 2x2 grid (`[0, 90]` each way), which is too coarse for sector panels: a UE that falls between beams can rank a back lobe above the sector facing it.
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `rowAngles` | array[double] | `[0, 90]` | Elevation beams, in degrees, 90 being the panel broadside. |
-| `columnAngles` | array[double] | `[0, 90]` | Azimuth beams, in degrees, 90 being the panel broadside. |
-| `handoffMargin` | double | `0` | Cells within this many dB of the best one are drawn at random. |
-
-**Example** (15 deg steps over +/-60 deg in azimuth, 10 deg over +/-20 deg in elevation):
-```json
-"attachMethod": "max-rsrp",
-"initialAssociation": {
-  "columnAngles": [30, 45, 60, 75, 90, 105, 120, 135, 150],
-  "rowAngles": [70, 80, 90, 100, 110]
-}
-```
-
 ### `advancedOptions`
 **Optional**
 **Type:** `object`
@@ -1293,8 +1271,6 @@ Furthermore, using the `antennaModel` parameter, it is possible to specify the a
 **Type:** `uint32_t`
 **Default:** `0`
 **Description:** The ID of the channel to which the device will tune. This corresponds to the index of the channel configuration in the `channels` array.
-
-Each channel has its own propagation scenario, so one NR layer can hold networks of different kinds, e.g. an `NTN-Urban` channel for the satellites and a `UMa` one for terrestrial cells. A node that must reach both, such as a vehicle, carries one UE device per channel: each attaches and hands over within its own network, and each gets its own IP address and IMSI. `scenario/leo-nr-rome-tn-ntn.json` is a complete example.
 
 The terrestrial channels (`UMa`, `UMi`, `RMa`, `InH`) also work with geocentric mobility models: heights are taken as the geographic altitude of each end, and the 2D distance from their true ECEF distance, as the TR 38.901 formulas expect.
 
