@@ -163,7 +163,9 @@ prepare_repo() {
 
   git -C "$repo_path" fetch --tags origin
   base_ref="$(resolve_ref "$repo_path" "$checkout_ref")"
-  git -C "$repo_path" checkout --detach "$base_ref"
+  # --force: with --force the tree may still be dirty here, and a plain checkout refuses to
+  # overwrite local changes to files that differ between HEAD and the pinned ref.
+  git -C "$repo_path" checkout --force --detach "$base_ref"
   git -C "$repo_path" reset --hard HEAD
 
   if [ -n "$patches_dir" ] && ls "$patches_dir"/*.patch > /dev/null 2>&1; then
@@ -180,6 +182,6 @@ prepare_repo() {
 prepare_repo "ns3" "https://gitlab.com/nsnam/ns-3-dev.git" "ns-3.48" "${ROOT_DIR}/tools/patches/ns3"
 prepare_repo "ns3/contrib/nr" "https://gitlab.com/cttc-lena/nr.git" "5g-lena-v5.1.y" "${ROOT_DIR}/tools/patches/nr"
 
-ln -fs ../../leo ./ns3/contrib/leo
+ln -sfn ../../leo ./ns3/contrib/leo
 
 chmod +x ./ns3/ns3
