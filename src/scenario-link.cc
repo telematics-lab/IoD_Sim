@@ -39,6 +39,145 @@ Scenario::InitializeIslDelayMode()
 }
 
 void
+Scenario::InitializeGnbDormancy()
+{
+    NS_LOG_FUNCTION_NOARGS();
+
+    // gNBs far from the area the simulation is about can serve nobody, yet each of them would
+    // still run its scheduler and transmit its CTRL channels at every slot. With an 'origin',
+    // the gNBs outside a bubble around it are put to sleep while no UE depends on them.
+    auto area = CONFIGURATOR->GetActiveArea();
+    if (!area || std::get<2>(*area) == 0.0)
+    {
+        return;
+    }
+    const auto [latitude, longitude, radius] = *area;
+
+    std::optional<GeographicPositions::EarthSpheroidType> spheroid;
+    for (const auto& [netId, gnbContainers] : m_nrGnbDevices)
+    {
+        for (const auto& gnbContainer : gnbContainers)
+        {
+            for (auto d = gnbContainer.Begin(); d != gnbContainer.End(); ++d)
+            {
+                auto gnb = DynamicCast<NrGnbNetDevice>(*d);
+                auto mobility = (*d)->GetNode()->GetObject<GeocentricMobilityModel>();
+                if (!gnb || !mobility)
+                {
+                    continue; // only geocentric gNBs have a distance from the origin
+                }
+                spheroid = mobility->GetEarthSpheroidType();
+                m_dormancyGnbs.push_back(gnb);
+                for (uint32_t i = 0; i < gnb->GetCcMapSize(); ++i)
+                {
+                    m_dormancyCells[gnb->GetCellId(i)] = gnb;
+                }
+                gnb->GetRrc()->TraceConnectWithoutContext(
+                    "NewUeContext",
+                    MakeCallback(&Scenario::WakeUpGnbOfCell, this));
+            }
+        }
+    }
+    if (m_dormancyGnbs.empty())
+    {
+        return;
+    }
+
+    for (const auto& [netId, ueDevices] : m_nrUeDevices)
+    {
+        for (const auto& ueDevice : ueDevices)
+        {
+            if (auto ue = DynamicCast<NrUeNetDevice>(ueDevice))
+            {
+                ue->GetRrc()->TraceConnectWithoutContext(
+                    "StateTransition",
+                    MakeCallback(&Scenario::WakeUpGnbOfUeCell, this));
+            }
+        }
+    }
+
+    const Vector center = GeographicPositions::GeographicToCartesianCoordinates(latitude,
+                                                                                longitude,
+                                                                                0.0,
+                                                                                *spheroid);
+    NS_LOG_INFO("gNBs farther than " << radius << " m from (" << latitude << ", " << longitude
+                                     << ") sleep while no UE depends on them");
+    // After the attachments scheduled at time 0, so that the cells they target stay awake
+    Simulator::ScheduleNow(&Scenario::UpdateGnbDormancy, this, center, radius);
+}
+
+void
+Scenario::UpdateGnbDormancy(Vector center, double radius)
+{
+    // A gNB is needed when it is inside the bubble, has a UE context (attached, attaching, or
+    // the target of a handover), or a UE is camped on or searching one of its cells.
+    std::set<uint16_t> ueCells;
+    for (const auto& [netId, ueDevices] : m_nrUeDevices)
+    {
+        for (const auto& ueDevice : ueDevices)
+        {
+            auto ue = DynamicCast<NrUeNetDevice>(ueDevice);
+            if (ue && ue->GetRrc() && ue->GetRrc()->GetCellId() != 0)
+            {
+                ueCells.insert(ue->GetRrc()->GetCellId());
+            }
+        }
+    }
+
+    for (const auto& gnb : m_dormancyGnbs)
+    {
+        auto mobility = gnb->GetNode()->GetObject<GeocentricMobilityModel>();
+        bool needed =
+            CalculateDistance(mobility->GetPosition(PositionType::GEOCENTRIC), center) <= radius ||
+            !gnb->GetRrc()->GetUeMap().empty();
+        for (uint32_t i = 0; !needed && i < gnb->GetCcMapSize(); ++i)
+        {
+            needed = ueCells.contains(gnb->GetCellId(i));
+        }
+        SetGnbDormant(gnb, !needed);
+    }
+
+    Simulator::Schedule(MilliSeconds(100), &Scenario::UpdateGnbDormancy, this, center, radius);
+}
+
+void
+Scenario::SetGnbDormant(Ptr<NrGnbNetDevice> gnb, bool dormant)
+{
+    if (gnb->GetPhy(0)->IsDormant() == dormant)
+    {
+        return;
+    }
+    NS_LOG_INFO((dormant ? "Putting to sleep" : "Waking up") << " the gNB of cell "
+                                                            << gnb->GetCellId() << " on node "
+                                                            << gnb->GetNode()->GetId());
+    for (uint32_t i = 0; i < gnb->GetCcMapSize(); ++i)
+    {
+        gnb->GetPhy(i)->SetDormant(dormant);
+    }
+}
+
+void
+Scenario::WakeUpGnbOfCell(uint16_t cellId, uint16_t rnti)
+{
+    // A new UE context, e.g. an incoming handover: the UE will look for the cell right away
+    if (auto it = m_dormancyCells.find(cellId); it != m_dormancyCells.end())
+    {
+        SetGnbDormant(it->second, false);
+    }
+}
+
+void
+Scenario::WakeUpGnbOfUeCell(uint64_t imsi,
+                            uint16_t cellId,
+                            uint16_t rnti,
+                            NrUeRrc::State oldState,
+                            NrUeRrc::State newState)
+{
+    // A UE moving to a cell, e.g. told to attach to it, needs its MIB and SIBs right away
+    WakeUpGnbOfCell(cellId, rnti);
+}
+
+void
 Scenario::UpdateIslDelay(uint32_t netId, Ptr<NrPhyLayerConfiguration> config)
 {
     auto idmConfig = config->GetIslDelayModeConfig();

@@ -1659,6 +1659,7 @@ Without `origin`, the first satellite of each plane starts at *(inclination° N,
 | `latitude` | double | - | Latitude of the area of interest, in degrees, within `[-90, 90]`. |
 | `longitude` | double | - | Longitude of the area of interest, in degrees. |
 | `pass` | string | `"ascending"` | Whether the anchored satellite is climbing north (`"ascending"`) or heading south (`"descending"`) as it crosses the origin. |
+| `activeRadius` | double | `3000e3` | Radius, in meters, of the active bubble centred on the origin. Only read on the top-level `origin`. `0` disables the bubble. See [Active bubble](#active-bubble-originactiveradius). |
 
 #### Per-constellation and per-orbit `origin`
 
@@ -1698,6 +1699,33 @@ Here the first constellation inherits the top-level origin and the second sets i
 `analysis/leo-groundtrack.py` follows the same precedence. When the shells sit over different origins, it draws each origin's star in its shell's colour and appends the origin to that shell's legend entry. The elevation panel then plots each shell over its own origin.
 
 **Edge cases** An orbit never goes past `|latitude| = inclination`. If the origin is outside that band (e.g. latitude 60° on a 45°-inclined orbit), the first satellite starts at the origin's longitude and at the highest latitude the orbit reaches, here 45°.
+
+#### Active bubble (`origin.activeRadius`)
+
+When the top-level `origin` is set, IoD_Sim treats a sphere of radius `activeRadius` centred on the origin, at ground level, as the area that matters. Every 100 ms of simulated time it checks each NR gNB that has a `GeocentricMobilityModel` (that is, every satellite gNB). A gNB is put to sleep when all of these hold:
+
+- it is farther than `activeRadius` from the origin (straight-line distance, not along the ground);
+- no UE context is open on it;
+- no UE is camped on, or connecting to, any of its cells.
+
+A sleeping gNB's PHY keeps its slot clock running, so its frame numbering stays aligned with the rest of the network. It does not run the MAC scheduler and transmits nothing, not even MIB or SIB. The node, its mobility, its ISLs and its other devices keep working normally. The satellites themselves are always created. A satellite that enters the bubble later wakes up within 100 ms and starts broadcasting again.
+
+A sleeping gNB also wakes up immediately, without waiting for the next check, when:
+
+- a UE context is created on it (e.g. a handover towards it);
+- a UE's RRC moves to one of its cells (e.g. a UE attached to it with `closest` or `max-rsrp`).
+
+In the 50-satellite benchmark (origin over Rome, Earth occlusion filter on in both runs) the bubble cut the run time from 83 s to 34 s. The application statistics and the UE RRC events stayed identical.
+
+```json
+"origin": { "latitude": 41.9028, "longitude": 12.4964, "activeRadius": 2500e3 }
+```
+
+**Choosing the radius** The bubble is measured from the origin on the ground, so `activeRadius` must exceed the slant range at which your satellites become useful. At 10° elevation that is about 1450 km for a 400 km orbit, 1800 km at 550 km and 3150 km at 1200 km, so the 3000 km default is too small for the highest shells. With a radius that is too small, a satellite the UEs could use stays asleep. Use `0` to switch the bubble off.
+
+**Limitations**
+- A UE far outside the bubble cannot discover a sleeping cell by itself through cell search, because that cell sends no MIB/SIB. Put the origin where your UEs are.
+- Terrestrial gNBs (without a `GeocentricMobilityModel`) are never put to sleep.
 
 ---
 

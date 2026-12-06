@@ -33,9 +33,11 @@
 #include <ns3/waypoint.h>
 
 #include <fstream>
+#include <optional>
 #include <rapidyyjson/document.h>
 #include <sstream>
 #include <string>
+#include <tuple>
 
 #define CONFIGURATOR ScenarioConfigurationHelper::Get()
 
@@ -165,6 +167,15 @@ class ScenarioConfigurationHelper : public Singleton<ScenarioConfigurationHelper
      * \return The reporting interval for application statistics in seconds.
      */
     const double GetAppStatisticsReportInterval() const;
+
+    /**
+     * \brief Retrieve the area the simulation is about, from the top-level 'origin'.
+     *
+     * \return The latitude and longitude of the origin, in degrees, and the radius in meters
+     *         of the bubble around it outside of which idle gNBs are put to sleep, 0 if that
+     *         is disabled. std::nullopt if the scenario has no 'origin'.
+     */
+    const std::optional<std::tuple<double, double, double>> GetActiveArea() const;
 
     /**
      * \return The data rate of the Internet backbone, default is "100Gbps".

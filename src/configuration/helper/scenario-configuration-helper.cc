@@ -453,6 +453,34 @@ ScenarioConfigurationHelper::GetAppStatisticsReportInterval() const
     return interval;
 }
 
+const std::optional<std::tuple<double, double, double>>
+ScenarioConfigurationHelper::GetActiveArea() const
+{
+    if (!m_config.HasMember("origin"))
+    {
+        return std::nullopt;
+    }
+
+    const auto& origin = m_config["origin"];
+    NS_ASSERT_MSG(origin.IsObject(), "'origin' must be a JSON object");
+    NS_ASSERT_MSG(origin.HasMember("latitude") && origin["latitude"].IsNumber(),
+                  "'origin' must have a numeric 'latitude' field");
+    NS_ASSERT_MSG(origin.HasMember("longitude") && origin["longitude"].IsNumber(),
+                  "'origin' must have a numeric 'longitude' field");
+
+    double activeRadius = 3000e3;
+    if (origin.HasMember("activeRadius"))
+    {
+        NS_ASSERT_MSG(origin["activeRadius"].IsNumber() && origin["activeRadius"].GetDouble() >= 0,
+                      "'origin.activeRadius' must be a non-negative number of meters");
+        activeRadius = origin["activeRadius"].GetDouble();
+    }
+
+    return std::make_tuple(origin["latitude"].GetDouble(),
+                           origin["longitude"].GetDouble(),
+                           activeRadius);
+}
+
 std::size_t
 ScenarioConfigurationHelper::GetN(const char* ek) const
 {

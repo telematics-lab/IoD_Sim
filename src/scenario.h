@@ -254,6 +254,15 @@ class Scenario
                             std::string attachMethod,
                             bool waiting);
     void InitializeIslDelayMode();
+    void InitializeGnbDormancy();
+    void UpdateGnbDormancy(Vector center, double radius);
+    void SetGnbDormant(Ptr<NrGnbNetDevice> gnb, bool dormant);
+    void WakeUpGnbOfCell(uint16_t cellId, uint16_t rnti);
+    void WakeUpGnbOfUeCell(uint64_t imsi,
+                           uint16_t cellId,
+                           uint16_t rnti,
+                           NrUeRrc::State oldState,
+                           NrUeRrc::State newState);
     void UpdateIslDelay(uint32_t netId, Ptr<NrPhyLayerConfiguration> config);
     void ConfigureScheduling();
     void ConfigureFullMeshX2Links();
@@ -334,6 +343,11 @@ class Scenario
 
     // Persistent containers for NR attachment workaround
     std::list<std::shared_ptr<NetDeviceContainer>> m_persistentContainers;
+
+    // gNBs that may be put to sleep outside the 'origin' bubble, and the gNB of each of their
+    // cells, see InitializeGnbDormancy()
+    std::vector<Ptr<NrGnbNetDevice>> m_dormancyGnbs;
+    std::map<uint16_t, Ptr<NrGnbNetDevice>> m_dormancyCells;
     std::vector<ns3::Ptr<ns3::Ipv4StaticRouting>> m_staticRouting;
     ns3::Ptr<ns3::MobilityModel> m_controllerMobility;
 

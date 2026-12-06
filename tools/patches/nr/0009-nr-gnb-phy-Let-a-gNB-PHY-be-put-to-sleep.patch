@@ -1,0 +1,143 @@
+From 7192a45f6aa9b43bb71fae16352cec07f53d2859 Mon Sep 17 00:00:00 2001
+From: dpugliese6 <daniele.pugliese@poliba.it>
+Date: Wed, 2 Dec 2026 23:10:34 +0000
+Subject: [PATCH 09/10] nr-gnb-phy: Let a gNB PHY be put to sleep
+
+A dormant PHY keeps its slot clock running but neither indicates slots
+to the MAC nor transmits. On wake-up the stale slot allocations and
+CTRL messages are dropped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ model/nr-gnb-phy.cc | 33 +++++++++++++++++++++++++++++++++
+ model/nr-gnb-phy.h  | 20 ++++++++++++++++++++
+ model/nr-phy.cc     |  7 +++++++
+ model/nr-phy.h      |  5 +++++
+ 4 files changed, 65 insertions(+)
+
+diff --git a/model/nr-gnb-phy.cc b/model/nr-gnb-phy.cc
+index b54c9217..fdb93e14 100644
+--- a/model/nr-gnb-phy.cc
++++ b/model/nr-gnb-phy.cc
+@@ -541,6 +541,30 @@ NrGnbPhy::StartEventLoop(uint16_t frame, uint8_t subframe, uint16_t slot)
+     StartSlot(startSlot);
+ }
+ 
++void
++NrGnbPhy::SetDormant(bool dormant)
++{
++    NS_LOG_FUNCTION(this << dormant);
++    if (dormant == m_dormant)
++    {
++        return;
++    }
++    m_dormant = dormant;
++    if (!dormant)
++    {
++        // Nothing the MAC scheduled before the sleep is still meaningful: its slots are
++        // gone, and the messages queued for them would go out at the wrong time.
++        ClearSlotAllocInfo();
++        InitializeMessageList();
++    }
++}
++
++bool
++NrGnbPhy::IsDormant() const
++{
++    return m_dormant;
++}
++
+ void
+ NrGnbPhy::SetGnbCphySapUser(NrGnbCphySapUser* s)
+ {
+@@ -772,6 +796,15 @@ NrGnbPhy::StartSlot(const SfnSf& startSlot)
+     m_currentSlot = startSlot;
+     m_lastSlotStart = Simulator::Now();
+ 
++    if (m_dormant)
++    {
++        // Only keep the slot clock running: no MAC indication, no transmission.
++        SfnSf nextSlot = m_currentSlot;
++        nextSlot.Add(1);
++        Simulator::Schedule(GetSlotPeriod(), &NrGnbPhy::StartSlot, this, nextSlot);
++        return;
++    }
++
+     Simulator::Schedule(GetSlotPeriod(), &NrGnbPhy::EndSlot, this);
+ 
+     // update the current slot allocation; if empty (e.g., at the beginning of simu)
+diff --git a/model/nr-gnb-phy.h b/model/nr-gnb-phy.h
+index b08447c2..5b18df72 100644
+--- a/model/nr-gnb-phy.h
++++ b/model/nr-gnb-phy.h
+@@ -121,6 +121,25 @@ class NR_EXPORT NrGnbPhy : public NrPhy
+      */
+     ~NrGnbPhy() override;
+ 
++    /**
++     * @brief Put the PHY to sleep, or wake it up
++     *
++     * A dormant PHY keeps its slot clock running, so that its SFN stays aligned with the
++     * rest of the network, but it neither asks the MAC to schedule nor transmits anything,
++     * system information included. It is meant for a cell nobody can be served by, e.g. a
++     * satellite far from the simulated area: the caller is responsible for waking it up
++     * before a UE needs it. On wake-up the allocations and CTRL messages left over from
++     * before the sleep are dropped, and the MAC starts scheduling again from the next slot.
++     *
++     * @param dormant true to put the PHY to sleep, false to wake it up
++     */
++    void SetDormant(bool dormant);
++
++    /**
++     * @return true if the PHY is dormant
++     */
++    bool IsDormant() const;
++
+     /**
+      * @brief Set the C PHY SAP user
+      * @param s the C PHY SAP user
+@@ -941,6 +960,7 @@ class NR_EXPORT NrGnbPhy : public NrPhy
+ 
+     SfnSf m_currentSlot;      //!< The current slot number
+     bool m_isPrimary{false};  //!< Is this PHY a primary phy?
++    bool m_dormant{false};    //!< Is this PHY dormant? See SetDormant()
+     bool m_pendingMib{false}; //!< Whether MIB transmission is deferred to a DL-capable slot
+     bool m_pendingSib{false}; //!< Whether SIB1 transmission is deferred to a DL-capable slot
+ 
+diff --git a/model/nr-phy.cc b/model/nr-phy.cc
+index 78e0a5dc..5a24dc65 100644
+--- a/model/nr-phy.cc
++++ b/model/nr-phy.cc
+@@ -946,6 +946,13 @@ NrPhy::SlotAllocInfoSize() const
+     return m_slotAllocInfo.size();
+ }
+ 
++void
++NrPhy::ClearSlotAllocInfo()
++{
++    NS_LOG_FUNCTION(this);
++    m_slotAllocInfo.clear();
++}
++
+ bool
+ NrPhy::IsCtrlMsgListEmpty() const
+ {
+diff --git a/model/nr-phy.h b/model/nr-phy.h
+index eeadb0fd..77d438f1 100644
+--- a/model/nr-phy.h
++++ b/model/nr-phy.h
+@@ -596,6 +596,11 @@ class NR_EXPORT NrPhy : public Object
+      */
+     size_t SlotAllocInfoSize() const;
+ 
++    /**
++     * @brief Drop every stored slot allocation
++     */
++    void ClearSlotAllocInfo();
++
+     /**
+      * @brief Check if there are no control messages queued for this slot
+      * @return true if there are no control messages queued for this slot
+-- 
+2.48.1
+

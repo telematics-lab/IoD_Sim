@@ -108,6 +108,7 @@ Scenario::Scenario(int argc, char** argv)
     ConfigureFullMeshX2Links();
     AttachAllNrUesToGnbs();
     InitializeIslDelayMode();
+    InitializeGnbDormancy();
     ConfigureScheduling();
 
     EnablePhyLteTraces();
