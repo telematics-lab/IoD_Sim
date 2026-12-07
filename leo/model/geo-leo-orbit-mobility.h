@@ -16,8 +16,8 @@
  * Author: Tim Schubert <ns-3-leo@timschubert.net>
  */
 
-#ifndef LEO_CIRCULAR_ORBIT_MOBILITY_MODEL_H
-#define LEO_CIRCULAR_ORBIT_MOBILITY_MODEL_H
+#ifndef GEO_LEO_ORBIT_MOBILITY_H
+#define GEO_LEO_ORBIT_MOBILITY_H
 
 #include "ns3/geocentric-mobility-model.h"
 #include "ns3/log.h"

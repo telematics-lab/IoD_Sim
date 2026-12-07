@@ -369,8 +369,12 @@ NrRadioGeoEnvironmentMapHelper::ConfigureRrd(const Ptr<NetDevice>& rrdDevice)
 
     m_rrd.antenna = m_deviceToAntenna.find(rrdDevice)->second;
 
+    // The RRD transmits in the UE_COVERAGE map
+    m_rrd.txPower = m_rrdPhy->GetTxPower();
+
     m_noisePsd = NrSpectrumValueHelper::CreateNoisePowerSpectralDensity(m_rrdPhy->GetNoiseFigure(),
                                                                         m_rrd.spectrumModel);
+    m_rrd.noisePsd = m_noisePsd;
 
     ConfigurePropagationModelsFactories(
         m_rrdPhy); // we can call only once configuration of prop.models
@@ -426,6 +430,10 @@ NrRadioGeoEnvironmentMapHelper::ConfigureRtdList(const NetDeviceContainer& rtdDe
         rtd.antenna = m_deviceToAntenna.find(*netDevIt)->second;
 
         rtd.txPower = rtdPhy->GetTxPower();
+        // RTDs receive in the UE_COVERAGE map
+        rtd.noisePsd =
+            NrSpectrumValueHelper::CreateNoisePowerSpectralDensity(rtdPhy->GetNoiseFigure(),
+                                                                   rtd.spectrumModel);
 
         NS_LOG_DEBUG("power of UE: " << rtd.txPower);
 
@@ -935,9 +943,10 @@ NrRadioGeoEnvironmentMapHelper::CalculateMaxSnr(
 }
 
 double
-NrRadioGeoEnvironmentMapHelper::CalculateSnr(const Ptr<SpectrumValue>& usefulSignal) const
+NrRadioGeoEnvironmentMapHelper::CalculateSnr(const Ptr<SpectrumValue>& usefulSignal,
+                                             const Ptr<SpectrumValue>& noisePsd) const
 {
-    SpectrumValue snr = (*usefulSignal) / (*m_noisePsd);
+    SpectrumValue snr = (*usefulSignal) / (noisePsd ? *noisePsd : *m_noisePsd);
 
     return RatioToDb(Sum(snr) / snr.GetSpectrumModel()->GetNumBands());
 }
@@ -1213,13 +1222,14 @@ NrRadioGeoEnvironmentMapHelper::GetSnr(Ptr<NetDevice> ueDevice,
 double
 NrRadioGeoEnvironmentMapHelper::CalculateSinr(
     const Ptr<SpectrumValue>& usefulSignal,
-    const std::list<Ptr<SpectrumValue>>& interferenceSignals) const
+    const std::list<Ptr<SpectrumValue>>& interferenceSignals,
+    const Ptr<SpectrumValue>& noisePsd) const
 {
     Ptr<SpectrumValue> interferencePsd = nullptr;
 
     if (interferenceSignals.empty())
     {
-        return CalculateSnr(usefulSignal);
+        return CalculateSnr(usefulSignal, noisePsd);
     }
     else
     {
@@ -1233,7 +1243,8 @@ NrRadioGeoEnvironmentMapHelper::CalculateSinr(
     }
     // calculate sinr
 
-    SpectrumValue sinr = (*usefulSignal) / (*interferencePsd + *m_noisePsd);
+    SpectrumValue sinr =
+        (*usefulSignal) / (*interferencePsd + (noisePsd ? *noisePsd : *m_noisePsd));
 
     // calculate average sinr over RBs, convert it from linear to dB units, and return it
     return RatioToDb(Sum(sinr) / sinr.GetSpectrumModel()->GetNumBands());
@@ -1667,8 +1678,11 @@ NrRadioGeoEnvironmentMapHelper::CalcUeCoverageRemMap()
 
                 } // end for std::list<RemDev>::iterator itRtdInterferer (RTD)
 
-                sinrsPerBeam.push_back(CalculateSinr(usefulSignalRxPsd, interferenceSignalsRxPsds));
-                snrsPerBeam.push_back(CalculateSnr(usefulSignalRxPsd));
+                // The associated RTD (gNB) is the receiver: use its noise, not the UE's
+                sinrsPerBeam.push_back(CalculateSinr(usefulSignalRxPsd,
+                                                     interferenceSignalsRxPsds,
+                                                     itRtdAssociated.noisePsd));
+                snrsPerBeam.push_back(CalculateSnr(usefulSignalRxPsd, itRtdAssociated.noisePsd));
 
             } // end for std::list<RemDev>::iterator itRtdAssociated (RTD)
 

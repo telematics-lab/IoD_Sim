@@ -1341,7 +1341,25 @@ For NR devices the panel is normally steered electronically by the beamforming, 
 | `position` | array | `[x, y, z]` | Target position for `point` mode (optional). |
 | `downtiltOffset` | double | - | Static elevation offset in degrees (optional). |
 | `bearingOffset` | double | - | Static azimuth offset in degrees (optional). |
+| `offsetFrame` | string | `ecef`, `enu`, `orbital` | Frame in which `bearingOffset` and `downtiltOffset` are applied. Default: `ecef`. |
 | `precision` | string | - | The update interval (e.g., "100ms", "1s"). Default: "100ms". |
+
+**Offset frames:**
+- `ecef` (default): `bearingOffset` is added to the ECEF azimuth of the pointing direction and `downtiltOffset` is subtracted from its ECEF elevation. The bearing rotates the beam about the Earth axis, so for a node at latitude φ the actual east-west tilt is only about `bearingOffset · cos φ`, and it degenerates over the poles.
+- `enu`: both offsets are true angles in the plane normal to the pointing direction. Positive `bearingOffset` tilts the beam towards west, positive `downtiltOffset` towards south. A multibeam grid keeps its shape at any latitude and stays aligned with north-south and east-west.
+- `orbital`: same as `enu`, but the axes follow the node's velocity. Positive `bearingOffset` tilts the beam backwards along the track, positive `downtiltOffset` towards the right of the track seen from above. The grid stays rigid with the satellite along the whole orbit. It needs a mobility model with a geocentric velocity (`GeoLeoOrbitMobility`, `GeoConstantVelocityMobility`); a node at rest falls back to `enu`.
+
+Over the equator, for a node moving east, the three frames coincide.
+
+**Example (beam of a multibeam satellite, grid rigid with the orbit):**
+```json
+"directivity": [{
+  "mode": "earth-centered",
+  "bearingOffset": 4.42,
+  "downtiltOffset": -4.42,
+  "offsetFrame": "orbital"
+}]
+```
 
 **Modes:**
 - `serving-gnb`: The antenna points to the currently connected (serving) gNB. If the UE is not connected or the serving gNB cannot be found, it falls back to `nearest-gnb` behavior. This mode is specific to `NR` UEs and ensures beam alignment after handovers.

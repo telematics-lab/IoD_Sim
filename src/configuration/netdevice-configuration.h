@@ -40,6 +40,9 @@ struct DirectivityConfiguration
     std::optional<uint32_t> bwpId = std::nullopt;
     std::optional<double> downtiltOffset = std::nullopt;
     std::optional<double> bearingOffset = std::nullopt;
+    /// Frame of the offsets: "ecef" (ECEF azimuth/elevation), "enu" (local east/north plane)
+    /// or "orbital" (along-track/cross-track, from the node velocity)
+    std::string offsetFrame = "ecef";
 };
 
 struct OutputLinkConfiguration

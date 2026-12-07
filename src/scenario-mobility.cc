@@ -1,5 +1,7 @@
 #include "scenario.h"
 
+#include "ns3/geo-constant-velocity-mobility.h"
+#include "ns3/geo-leo-orbit-mobility.h"
 #include "ns3/three-gpp-antenna-model.h"
 #include <ns3/nr-helper.h>
 
@@ -7,6 +9,79 @@ namespace ns3
 {
 
 NS_LOG_COMPONENT_DEFINE("ScenarioMobility");
+
+namespace
+{
+
+Vector
+Cross(const Vector& a, const Vector& b)
+{
+    return Vector(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+Vector
+Normalized(const Vector& v)
+{
+    double n = v.GetLength();
+    return n > 0 ? Vector(v.x / n, v.y / n, v.z / n) : v;
+}
+
+/// ECEF velocity of the geocentric mobility models that expose it, zero otherwise
+Vector
+GetGeocentricVelocity(Ptr<const MobilityModel> model)
+{
+    if (auto orbit = DynamicCast<const GeoLeoOrbitMobility>(model))
+    {
+        return orbit->GetGeocentricVelocity();
+    }
+    if (auto constant = DynamicCast<const GeoConstantVelocityMobility>(model))
+    {
+        return constant->GetGeocentricVelocity();
+    }
+    return Vector(0, 0, 0);
+}
+
+Vector
+ApplyLocalDirectivityOffset(const Vector& dir,
+                            const Vector& velocity,
+                            double bearing,
+                            double downtilt)
+{
+    // Tilt the pointing direction d0 by true angles in the plane normal to it:
+    // d = cos(downtilt) (cos(bearing) d0 + sin(bearing) uB) + sin(downtilt) uT.
+    // uB is the west axis ("enu": z x d0) or the backward along-track axis ("orbital"), and
+    // uT = uB x d0 (south, or the cross-track axis on the right of the track seen from above).
+    // Both reduce to the ECEF offsets over the equator for a node moving east.
+    Vector d0 = Normalized(dir);
+    Vector uB;
+    Vector along =
+        velocity - Vector(d0.x * (velocity * d0), d0.y * (velocity * d0), d0.z * (velocity * d0));
+    if (along.GetLength() > 1e-9 * std::max(1.0, velocity.GetLength()))
+    {
+        uB = Normalized(along);
+        uB = Vector(-uB.x, -uB.y, -uB.z);
+    }
+    else
+    {
+        uB = Cross(Vector(0, 0, 1), d0);
+        if (uB.GetLength() < 1e-9)
+        {
+            // Pointing along the Earth axis (e.g., nadir over a pole): no east, pick x
+            uB = Cross(Vector(1, 0, 0), d0);
+        }
+        uB = Normalized(uB);
+    }
+    Vector uT = Cross(uB, d0);
+    double cb = std::cos(bearing);
+    double sb = std::sin(bearing);
+    double ct = std::cos(downtilt);
+    double st = std::sin(downtilt);
+    return Vector(ct * (cb * d0.x + sb * uB.x) + st * uT.x,
+                  ct * (cb * d0.y + sb * uB.y) + st * uT.y,
+                  ct * (cb * d0.z + sb * uB.z) + st * uT.z);
+}
+
+} // namespace
 
 void
 Scenario::UpdateAntennaDirectivity(Ptr<NetDevice> dev,
@@ -233,13 +308,38 @@ Scenario::UpdateAntennaDirectivity(Ptr<NetDevice> dev,
     double dist2d = std::hypot(dir.x, dir.y);
     double elevation = std::atan2(dir.z, dist2d);
 
-    if (config.bearingOffset.has_value())
+    if (config.offsetFrame == "ecef")
     {
-        azimuth += config.bearingOffset.value() * M_PI / 180.0;
+        if (config.bearingOffset.has_value())
+        {
+            azimuth += config.bearingOffset.value() * M_PI / 180.0;
+        }
+        if (config.downtiltOffset.has_value())
+        {
+            elevation -= config.downtiltOffset.value() * M_PI / 180.0;
+        }
     }
-    if (config.downtiltOffset.has_value())
+    else if (config.bearingOffset.has_value() || config.downtiltOffset.has_value())
     {
-        elevation -= config.downtiltOffset.value() * M_PI / 180.0;
+        Vector velocity(0, 0, 0);
+        if (config.offsetFrame == "orbital")
+        {
+            velocity = GetGeocentricVelocity(model);
+            static std::set<uint32_t> warnedNodes;
+            if (velocity.GetLength() == 0 && warnedNodes.insert(nodeId).second)
+            {
+                NS_LOG_WARN("Node " << nodeId
+                                    << " has no geocentric velocity: 'orbital' directivity "
+                                       "offsets fall back to the 'enu' frame.");
+            }
+        }
+        Vector pointing =
+            ApplyLocalDirectivityOffset(dir,
+                                        velocity,
+                                        config.bearingOffset.value_or(0.0) * M_PI / 180.0,
+                                        config.downtiltOffset.value_or(0.0) * M_PI / 180.0);
+        azimuth = std::atan2(pointing.y, pointing.x);
+        elevation = std::atan2(pointing.z, std::hypot(pointing.x, pointing.y));
     }
 
     // Update Antenna based on Device Type

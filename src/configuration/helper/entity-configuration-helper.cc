@@ -274,6 +274,17 @@ EntityConfigurationHelper::DecodeNetdeviceConfigurations(const rapidyyjson::Valu
                 {
                     dirConfig.bearingOffset = dirJson["bearingOffset"].GetDouble();
                 }
+                if (dirJson.HasMember("offsetFrame"))
+                {
+                    NS_ASSERT_MSG(dirJson["offsetFrame"].IsString(),
+                                  "Directivity 'offsetFrame' property must be a string.");
+                    dirConfig.offsetFrame = dirJson["offsetFrame"].GetString();
+                    NS_ASSERT_MSG(
+                        dirConfig.offsetFrame == "ecef" || dirConfig.offsetFrame == "enu" ||
+                            dirConfig.offsetFrame == "orbital",
+                        "Unknown directivity 'offsetFrame': "
+                            << dirConfig.offsetFrame << " (expected 'ecef', 'enu' or 'orbital').");
+                }
 
                 return dirConfig;
             };

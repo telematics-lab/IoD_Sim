@@ -344,6 +344,7 @@ class NrRadioGeoEnvironmentMapHelper : public Object
         double frequency{0};
         uint16_t numerology{0};
         Ptr<const SpectrumModel> spectrumModel{};
+        Ptr<SpectrumValue> noisePsd; //!< thermal noise at this device when it receives
 
         RemDevice()
         {
@@ -439,9 +440,11 @@ class NrRadioGeoEnvironmentMapHelper : public Object
     /**
      * @brief This function calculates the SNR.
      * @param usefulSignal The useful Signal
+     * @param noisePsd The noise at the receiver; the RRD's noise if null
      * @return The snr
      */
-    double CalculateSnr(const Ptr<SpectrumValue>& usefulSignal) const;
+    double CalculateSnr(const Ptr<SpectrumValue>& usefulSignal,
+                        const Ptr<SpectrumValue>& noisePsd = nullptr) const;
 
     /**
      * @brief This function finds the max value in a space of frequency-dependent
@@ -480,10 +483,12 @@ class NrRadioGeoEnvironmentMapHelper : public Object
      * values (such as PSD).
      * @param usefulSignal The spectrumValue considered as useful signal
      * @param interferenceSignals The list of spectrumValues considered as interference
+     * @param noisePsd The noise at the receiver; the RRD's noise if null
      * @return The max value (sinr)
      */
     double CalculateSinr(const Ptr<SpectrumValue>& usefulSignal,
-                         const std::list<Ptr<SpectrumValue>>& interferenceSignals) const;
+                         const std::list<Ptr<SpectrumValue>>& interferenceSignals,
+                         const Ptr<SpectrumValue>& noisePsd = nullptr) const;
 
     /**
      * @brief This function calculates the SIR for a given space of frequency-dependent
