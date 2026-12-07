@@ -156,6 +156,20 @@ class Scenario
     std::pair<double, uint32_t> GetISLMinimumDistance(Ptr<Node> n, uint32_t netId);
     std::optional<uint32_t> GetNetId(Ptr<NetDevice> dev) const;
 
+    /**
+     * @param netId the network (PHY layer) id
+     * @return the NR gNB devices of that network
+     */
+    std::vector<Ptr<NetDevice>> GetNrGnbDevices(uint32_t netId) const;
+
+    /**
+     * @param dev an NR gNB device
+     * @return the unit vector of its antenna boresight, in the frame of the node's
+     *         MobilityModel::GetPosition(), as last set by its directivity configuration (BWP 0),
+     *         or nothing if the device has no directivity configured
+     */
+    std::optional<Vector> GetGnbBoresight(Ptr<NetDevice> dev) const;
+
     void operator()();
 
   private:
@@ -318,6 +332,7 @@ class Scenario
 
     std::map<uint32_t, IslGraphCache> m_islCaches;
     mutable std::map<Ptr<NetDevice>, uint32_t> m_netIdCache;
+    std::map<Ptr<NetDevice>, Vector> m_gnbBoresight; //!< Latest antenna boresight of each gNB
     NodeContainer m_plainNodes;
     DroneContainer m_drones;
     NodeContainer m_zsps;

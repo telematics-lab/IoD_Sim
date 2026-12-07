@@ -58,6 +58,9 @@ set(Tests
   leo-nr-sinr-dist-attach.json
   leo-car-move-tracing.json
   leo-nr-multibeam-handover.json
+  leo-nr-multibeam-handover-rsrp.json
+  leo-nr-multibeam-handover-location.json
+  leo-nr-multibeam-handover-location-rsrp.json
   leo-constellation-uniform-orbits.json
   leo-origin-anchor.json
   leo-nr-udp.json

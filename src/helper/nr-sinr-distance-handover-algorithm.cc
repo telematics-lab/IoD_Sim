@@ -35,6 +35,7 @@
 #include "ns3/string.h"
 #include "ns3/uinteger.h"
 
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 
@@ -96,7 +97,8 @@ NrSinrDistanceHandoverAlgorithm::NrSinrDistanceHandoverAlgorithm()
       m_handoverManagementSapProvider(nullptr),
       m_threshold(2.0),
       m_timeToTrigger(MilliSeconds(256)),
-      m_handoverDelay(Seconds(0))
+      m_handoverDelay(Seconds(0)),
+      m_occlusion(CreateObject<EarthOcclusionSpectrumFilter>())
 {
     m_handoverManagementSapProvider = new Provider(this);
 }
@@ -144,6 +146,12 @@ NrSinrDistanceHandoverAlgorithm::DoInitialize()
 void
 NrSinrDistanceHandoverAlgorithm::DoDispose()
 {
+    for (auto& [rnti, event] : m_pendingHandovers)
+    {
+        event.Cancel();
+    }
+    m_pendingHandovers.clear();
+    m_occlusion = nullptr;
     delete m_handoverManagementSapProvider;
     m_handoverManagementSapProvider = nullptr;
     m_handoverManagementSapUser = nullptr;
@@ -271,6 +279,20 @@ NrSinrDistanceHandoverAlgorithm::DoReportUeMeas(uint16_t rnti, NrRrcSap::MeasRes
         return;
     }
 
+    // The SNR is estimated outside the spectrum channel, so the gNBs hidden by the Earth must
+    // be left out here, as the EarthOcclusionSpectrumFilter does in the channel: as candidates,
+    // since the UE could never reach them, and as interferers, since their signals never
+    // arrive. An occluded serving gNB is then no longer valid, and any visible one is better.
+    NetDeviceContainer visibleGnbDevices;
+    for (uint32_t k = 0; k < allGnbDevices.GetN(); ++k)
+    {
+        auto gnbMobility = allGnbDevices.Get(k)->GetNode()->GetObject<MobilityModel>();
+        if (gnbMobility && !m_occlusion->IsOccluded(ueMobility, gnbMobility))
+        {
+            visibleGnbDevices.Add(allGnbDevices.Get(k));
+        }
+    }
+
     // Best (gNB, bwpId) pair found
     Ptr<NrGnbNetDevice> bestGnb = nullptr;
     double bestSnr = -std::numeric_limits<double>::infinity();
@@ -278,9 +300,9 @@ NrSinrDistanceHandoverAlgorithm::DoReportUeMeas(uint16_t rnti, NrRrcSap::MeasRes
     double currentSnr = -std::numeric_limits<double>::infinity();
     bool currentGnbValid = false;
 
-    for (uint32_t k = 0; k < allGnbDevices.GetN(); ++k)
+    for (uint32_t k = 0; k < visibleGnbDevices.GetN(); ++k)
     {
-        Ptr<NrGnbNetDevice> gnbDevice = DynamicCast<NrGnbNetDevice>(allGnbDevices.Get(k));
+        Ptr<NrGnbNetDevice> gnbDevice = DynamicCast<NrGnbNetDevice>(visibleGnbDevices.Get(k));
         Ptr<MobilityModel> gnbMobility = gnbDevice->GetNode()->GetObject<MobilityModel>();
         if (!gnbMobility)
             continue;
@@ -308,7 +330,7 @@ NrSinrDistanceHandoverAlgorithm::DoReportUeMeas(uint16_t rnti, NrRrcSap::MeasRes
         {
             Ptr<NrRadioGeoEnvironmentMapHelper> remHelper =
                 CreateObject<NrRadioGeoEnvironmentMapHelper>();
-            remHelper->SetInterferers(allGnbDevices, bwpId);
+            remHelper->SetInterferers(visibleGnbDevices, bwpId);
 
             double estimatedSnr = remHelper->GetSnr(ueDevice, gnbDevice, bwpId, true);
 
@@ -316,7 +338,8 @@ NrSinrDistanceHandoverAlgorithm::DoReportUeMeas(uint16_t rnti, NrRrcSap::MeasRes
             {
                 if (gnbDevice == currentGnb)
                 {
-                    currentSnr = estimatedSnr;
+                    // Best BWP, as for the candidates, or the comparison would be biased
+                    currentSnr = std::max(currentSnr, estimatedSnr);
                     currentGnbValid = true;
                 }
 
@@ -410,14 +433,67 @@ NrSinrDistanceHandoverAlgorithm::DoReportUeMeas(uint16_t rnti, NrRrcSap::MeasRes
             }
             */
             Time totalDelay = m_handoverDelay + dynamicIslDelay;
+            // The A3 reports keep coming while the handover is delayed: schedule only one
+            if (auto pending = m_pendingHandovers.find(rnti);
+                pending != m_pendingHandovers.end() && pending->second.IsPending())
+            {
+                NS_LOG_LOGIC("Handover of RNTI " << rnti << " already scheduled");
+                return;
+            }
             // Schedulating the Trigger of the Handover after the total delay (static + dynamic)
-            Simulator::Schedule(totalDelay,
-                                &NrHandoverManagementSapUser::TriggerHandover,
-                                m_handoverManagementSapUser,
-                                rnti,
-                                bestGnb->GetCellId());
+            m_pendingHandovers[rnti] =
+                Simulator::Schedule(totalDelay,
+                                    &NrSinrDistanceHandoverAlgorithm::ExecuteHandover,
+                                    this,
+                                    currentGnb,
+                                    rnti,
+                                    ueDevice->GetImsi(),
+                                    bestGnb);
         }
     }
+}
+
+void
+NrSinrDistanceHandoverAlgorithm::ExecuteHandover(Ptr<NrGnbNetDevice> servingGnb,
+                                                 uint16_t rnti,
+                                                 uint64_t imsi,
+                                                 Ptr<NrGnbNetDevice> targetGnb)
+{
+    NS_LOG_FUNCTION(this << rnti << imsi << targetGnb->GetCellId());
+    m_pendingHandovers.erase(rnti);
+
+    // During the delay the UE may have left, or its RNTI gone to another UE, or it may be
+    // already in another handover; and the target may have set below its horizon.
+    auto rrc = servingGnb->GetRrc();
+    if (!rrc->HasUeManager(rnti) || rrc->GetUeManager(rnti)->GetImsi() != imsi ||
+        rrc->GetUeManager(rnti)->GetState() != NrUeManager::CONNECTED_NORMALLY)
+    {
+        NS_LOG_INFO("UE " << imsi << " (RNTI " << rnti << ") no longer ready for the handover "
+                          << "to cell " << targetGnb->GetCellId() << ", dropping it");
+        return;
+    }
+    Ptr<NrUeNetDevice> ueDevice = nullptr;
+    for (auto node = NodeList::Begin(); node != NodeList::End() && !ueDevice; ++node)
+    {
+        for (uint32_t i = 0; i < (*node)->GetNDevices(); ++i)
+        {
+            auto ue = DynamicCast<NrUeNetDevice>((*node)->GetDevice(i));
+            if (ue && ue->GetImsi() == imsi)
+            {
+                ueDevice = ue;
+                break;
+            }
+        }
+    }
+    if (ueDevice && m_occlusion->IsOccluded(ueDevice->GetNode()->GetObject<MobilityModel>(),
+                                            targetGnb->GetNode()->GetObject<MobilityModel>()))
+    {
+        NS_LOG_INFO("Cell " << targetGnb->GetCellId() << " out of sight of UE " << imsi
+                            << ", dropping the handover");
+        return;
+    }
+
+    m_handoverManagementSapUser->TriggerHandover(rnti, targetGnb->GetCellId());
 }
 
 } // namespace ns3

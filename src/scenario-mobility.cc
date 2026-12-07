@@ -342,6 +342,15 @@ Scenario::UpdateAntennaDirectivity(Ptr<NetDevice> dev,
         elevation = std::atan2(pointing.z, std::hypot(pointing.x, pointing.y));
     }
 
+    // Remember where each gNB beam points (BWP 0 being the reference), for the handover
+    // algorithms that use the beam center as the cell reference location.
+    if (DynamicCast<NrGnbNetDevice>(dev) && (!config.bwpId.has_value() || *config.bwpId == 0))
+    {
+        m_gnbBoresight[dev] = Vector(std::cos(elevation) * std::cos(azimuth),
+                                     std::cos(elevation) * std::sin(azimuth),
+                                     std::sin(elevation));
+    }
+
     // Update Antenna based on Device Type
     std::vector<Ptr<Object>> upaAntennas;
 

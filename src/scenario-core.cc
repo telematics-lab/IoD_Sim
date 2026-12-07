@@ -879,6 +879,33 @@ Scenario::ConfigureSimulator()
     Simulator::Stop(Seconds(CONFIGURATOR->GetDuration()));
 }
 
+std::vector<Ptr<NetDevice>>
+Scenario::GetNrGnbDevices(uint32_t netId) const
+{
+    std::vector<Ptr<NetDevice>> devices;
+    if (auto it = m_nrGnbDevices.find(netId); it != m_nrGnbDevices.end())
+    {
+        for (const auto& container : it->second)
+        {
+            for (uint32_t i = 0; i < container.GetN(); ++i)
+            {
+                devices.push_back(container.Get(i));
+            }
+        }
+    }
+    return devices;
+}
+
+std::optional<Vector>
+Scenario::GetGnbBoresight(Ptr<NetDevice> dev) const
+{
+    if (auto it = m_gnbBoresight.find(dev); it != m_gnbBoresight.end())
+    {
+        return it->second;
+    }
+    return std::nullopt;
+}
+
 std::optional<uint32_t>
 Scenario::GetNetId(Ptr<NetDevice> dev) const
 {

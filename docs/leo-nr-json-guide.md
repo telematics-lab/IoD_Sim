@@ -989,10 +989,86 @@ Example of BWP Manager configuration:
 **Description:** Handover algorithm configuration.
 
 It is possible to specify the handover algorithm type and its attributes.
-Common algorithms include `ns3::NrNoOpHandoverAlgorithm` (no handover) and `ns3::NrSinrDistanceHandoverAlgorithm`.
+Common algorithms include:
+
+| Algorithm | Trigger | Standard |
+|-----------|---------|----------|
+| `ns3::NrNoOpHandoverAlgorithm` | none (no handover) | - |
+| `ns3::NrA3RsrpHandoverAlgorithm` | event A3 on the RSRP measured and reported by the UE | yes (5G-LENA) |
+| `ns3::NrLocationHandoverAlgorithm` | event D1 on the distance from the beam centers, optionally with event A3 | emulated (Rel-17 NTN) |
+| `ns3::NrSinrDistanceHandoverAlgorithm` | SNR estimated by the simulator for every gNB (genie aided) | no |
+
+All of them hand the UE over through X2, so the gNBs must be connected with X2 links (e.g. `fullMeshX2Links`). The `leo-nr-multibeam-handover-*.json` scenarios run the same constellation with each of the standard ones.
+
+#### `ns3::NrA3RsrpHandoverAlgorithm`
+**Description:** The 5G-LENA RSRP based handover. The UE evaluates event A3 (neighbour RSRP better than the serving one by `Hysteresis`, for `TimeToTrigger`) on its L3-filtered measurements and reports it; the gNB hands it over to the strongest reported neighbour. Main attributes: `Hysteresis` (dB, default 3.0), `TimeToTrigger` (default 256ms), `MinTargetRsrpDbm`, `MinTargetRsrqDb`.
+
+**Example:**
+```json
+"handover": {
+  "algorithm": "ns3::NrA3RsrpHandoverAlgorithm",
+  "attributes": [
+    { "name": "Hysteresis", "value": 3.0 },
+    { "name": "TimeToTrigger", "value": "256ms" }
+  ]
+}
+```
+
+#### `ns3::NrLocationHandoverAlgorithm`
+**Description:** Location based handover after event D1 of 3GPP Rel-17 (TS 38.331 5.5.4.15a, `condEventD1` in conditional handover), alone or together with event A3.
+
+Each cell has a *reference location*: by default its **beam center**, the point where the boresight of its antenna, as set by its [`directivity`](#netdevicesidirectivity), meets the Earth surface. With `earth-centered` directivity it is the sub-satellite point and moves with the satellite (an Earth-moving cell); with `point` directivity it is that point (an Earth-fixed cell); `bearingOffset` and `downtiltOffset` are taken into account. A gNB with no directivity is assumed nadir pointing, a terrestrial (non geocentric) gNB has its own position as reference. The beam center needs the `SPHERE` Earth model, as the `earth-centered` directivity does.
+
+The handover towards a candidate cell is triggered when, for the whole `TimeToTrigger`,
+
+```
+Ml1 - HysteresisLocation > DistanceThreshFromReference1   AND   Ml2 + HysteresisLocation < DistanceThreshFromReference2
+```
+
+where `Ml1` is the distance of the UE from the reference location of the serving cell and `Ml2` from that of the candidate. Only gNBs of the same network in line of sight of the UE (see the [Earth occlusion filter](#earth-occlusion-filter)) are candidates.
+
+| `Mode` | Handover when | Target |
+|--------|---------------|--------|
+| `location` | D1 holds | candidate with the closest reference location |
+| `location+rsrp` | D1 holds **and** the UE reports event A3 (RSRP) for the same candidate | candidate with the strongest reported RSRP |
+
+In `location+rsrp` mode the UE evaluates and reports A3 exactly as with `NrA3RsrpHandoverAlgorithm` (reports every 240 ms while it holds, and when it leaves): the location condition restricts where the handover can happen, the radio one decides when.
+
+**Differences from the standard.** 5G-LENA has neither event D1 nor conditional handover, and they are not patched in. So D1 is evaluated by the serving gNB, every `EvaluationPeriod`, on the true position of the UE (as a UE with an exact GNSS fix reporting it at that period would allow), and the handover is a regular network triggered X2 handover: the target cells are not prepared in advance, and the UE does not execute the handover on its own. The *when* and *towards which cell* of the handover follow the standard conditions; the signalling and the robustness gain of conditional handover are not modelled.
+
+| Name | Type | Default | Description |
+|------|------|---------|-------------|
+| `Mode` | enum | `location` | `location` or `location+rsrp` |
+| `ReferenceLocation` | enum | `beam-center` | `beam-center` or `nadir` (point below the gNB, ignoring the antenna) |
+| `DistanceThreshFromReference1` | double | 0 | Thresh1 [m]: minimum distance of the UE from the serving reference location |
+| `DistanceThreshFromReference2` | double | max | Thresh2 [m]: maximum distance of the UE from the candidate reference location |
+| `HysteresisLocation` | double | 0 | Hysteresis of D1 [m] |
+| `TimeToTrigger` | Time | 256ms | Time to trigger of D1 |
+| `EvaluationPeriod` | Time | 100ms | How often D1 is evaluated |
+| `A3Hysteresis` | double | 3.0 | Hysteresis of A3 [dB] (`location+rsrp`); a negative value is applied as A3 offset |
+| `A3TimeToTrigger` | Time | 256ms | Time to trigger of A3 (`location+rsrp`) |
+
+A reasonable starting point is a `DistanceThreshFromReference1` of about half the distance between adjacent beam centers, and a `DistanceThreshFromReference2` a little larger than it, so that the UE leaves a beam once past its edge, for a beam it is well inside.
+
+**Example:**
+```json
+"handover": {
+  "algorithm": "ns3::NrLocationHandoverAlgorithm",
+  "attributes": [
+    { "name": "Mode", "value": "location+rsrp" },
+    { "name": "ReferenceLocation", "value": "beam-center" },
+    { "name": "DistanceThreshFromReference1", "value": 130e3 },
+    { "name": "DistanceThreshFromReference2", "value": 280e3 },
+    { "name": "HysteresisLocation", "value": 10e3 },
+    { "name": "TimeToTrigger", "value": "256ms" },
+    { "name": "A3Hysteresis", "value": 3.0 },
+    { "name": "A3TimeToTrigger", "value": "256ms" }
+  ]
+}
+```
 
 #### `ns3::NrSinrDistanceHandoverAlgorithm`
-**Description:** Handover algorithm that triggers an intra-frequency handover by evaluating both the estimated SINR of the target gNB and its physical distance from the UE.
+**Description:** Genie-aided handover. It is woken up by event A3 on RSRP (with `Threshold` as hysteresis and `TimeToTrigger`), but then ignores the content of the UE report: it estimates itself the SNR of every gNB in line of sight of the UE (the others neither as candidates nor as interferers), keeps those meeting the minimum SNR that `DistanceSinrTable` sets for their distance, and hands the UE over to the best one if it beats the serving gNB by `Threshold` (or if the serving gNB no longer qualifies). With several BWPs, each gNB counts with its best one. It relies on knowledge a real network does not have, so it is not a 3GPP handover.
 
 It requires the following attributes:
 
@@ -1000,8 +1076,8 @@ It requires the following attributes:
 |------|------|----------------|-------------|
 | `Threshold` | double | 2.0 | Hysteresis threshold (in dB) for switching gNBs. The target gNB SINR must be greater than the serving gNB SINR by this threshold. |
 | `DistanceSinrTable` | string | "" | A formatted table mapping the maximum distance to the minimum SINR required. Format: `maxDist1:minSinr1|maxDist2:minSinr2`. |
-| `TimeToTrigger` | Time | 256ms | Time during which neighbour cell's SINR must be continuously higher than serving cell's to trigger a handover. |
-| `HandoverDelay` | Time | 0s | Artificial delay added before triggering the handover. |
+| `TimeToTrigger` | Time | 256ms | Time to trigger of the A3 (RSRP) event that wakes the algorithm up. |
+| `HandoverDelay` | Time | 0s | Artificial delay added before triggering the handover. Only one handover per UE is pending at a time, and it is dropped if, when the delay expires, the UE is no longer connected normally to the same gNB or the target is out of its sight. |
 
 
 **Example:**

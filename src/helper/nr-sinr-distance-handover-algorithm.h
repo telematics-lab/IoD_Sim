@@ -19,12 +19,17 @@
 #ifndef NR_SINR_DISTANCE_HANDOVER_ALGORITHM_H
 #define NR_SINR_DISTANCE_HANDOVER_ALGORITHM_H
 
+#include "earth-occlusion-spectrum-filter.h"
+
+#include "ns3/event-id.h"
+#include "ns3/nr-gnb-net-device.h"
 #include "ns3/nr-handover-algorithm.h"
 #include "ns3/nr-handover-management-sap.h"
 #include "ns3/nr-rrc-sap.h"
 #include "ns3/object.h"
 #include "ns3/node.h"
 #include "ns3/ptr.h"
+#include <map>
 #include <vector>
 #include <string>
 
@@ -89,6 +94,19 @@ private:
 
     void ParseTableString(const std::string& tableStr);
 
+    /**
+     * Trigger a handover scheduled after HandoverDelay, if it still makes sense
+     *
+     * @param servingGnb the gNB serving the UE when the handover was decided
+     * @param rnti the RNTI of the UE
+     * @param imsi the IMSI of the UE, to tell it from another UE given the same RNTI since
+     * @param targetGnb the target gNB
+     */
+    void ExecuteHandover(Ptr<NrGnbNetDevice> servingGnb,
+                         uint16_t rnti,
+                         uint64_t imsi,
+                         Ptr<NrGnbNetDevice> targetGnb);
+
     NrHandoverManagementSapUser* m_handoverManagementSapUser;
     Provider* m_handoverManagementSapProvider;
 
@@ -99,6 +117,9 @@ private:
     std::string m_tableStr;
     
     std::vector<TableEntry> m_table;
+
+    Ptr<EarthOcclusionSpectrumFilter> m_occlusion; //!< Tells the gNBs hidden by the Earth
+    std::map<uint16_t, EventId> m_pendingHandovers; //!< Delayed handover of each RNTI
 };
 
 } // namespace ns3
