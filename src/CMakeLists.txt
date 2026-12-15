@@ -112,6 +112,7 @@ set(source_files
   entity/leo-sat-list.cc
   helper/app-statistics-helper.cc
   helper/earth-occlusion-spectrum-filter.cc
+  helper/nr-same-role-spectrum-filter.cc
   helper/debug-helper.h
   helper/three-dimensional-rem-helper.cc
   helper/nr-radio-geo-environment-map-helper.cc
@@ -247,6 +248,7 @@ set(header_files
   entity/leo-sat-list.h
   helper/app-statistics-helper.h
   helper/earth-occlusion-spectrum-filter.h
+  helper/nr-same-role-spectrum-filter.h
   helper/debug-helper.h
   helper/three-dimensional-rem-helper.h
   helper/nr-radio-geo-environment-map-helper.h

@@ -20,6 +20,7 @@
 #include "scenario-configuration-helper.h"
 
 #include "../../helper/earth-occlusion-spectrum-filter.h"
+#include "../../helper/nr-same-role-spectrum-filter.h"
 
 #include <ns3/boolean.h>
 #include <ns3/cc-bwp-helper.h>
@@ -254,6 +255,7 @@ NrPhySimulationHelper::CreateChannel(
             for (const auto& bwp : cc->m_bwp)
             {
                 EarthOcclusionSpectrumFilter::Install(bwp->GetChannel());
+                NrSameRoleSpectrumFilter::Install(bwp->GetChannel());
             }
         }
     }

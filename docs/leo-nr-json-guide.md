@@ -195,6 +195,21 @@ The filter only applies when both ends use a geocentric mobility model (LEO sate
 
 The same visibility check is applied to the candidates of every [`attachMethod`](#attachmethod).
 
+#### Same-role filter
+
+The same-role filter drops NR transmissions from a UE to another UE and from a gNB to another gNB. It is **disabled by default** because these signals do matter as cross-link interference whenever neighbouring cells transmit in different directions at the same time:
+
+| Attribute | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `ns3::NrSameRoleSpectrumFilter::Enabled` | bool | `false` | Drop NR transmissions from a UE to another UE and from a gNB to another gNB. |
+
+```json
+{
+  "name": "ns3::NrSameRoleSpectrumFilter::Enabled",
+  "value": true
+}
+```
+
 ## World Configuration
 
 ### `world.size`
