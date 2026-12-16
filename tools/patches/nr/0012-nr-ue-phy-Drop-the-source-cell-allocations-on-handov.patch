@@ -1,0 +1,27 @@
+From 47aaae6252ea09c89e3e266457e1d89951697b61 Mon Sep 17 00:00:00 2001
+From: dpugliese6 <daniele.pugliese@poliba.it>
+Date: Wed, 16 Dec 2026 09:58:57 +0000
+Subject: [PATCH] nr-ue-phy: Drop the source cell allocations on handover
+
+---
+ model/nr-ue-phy.cc | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/model/nr-ue-phy.cc b/model/nr-ue-phy.cc
+index 8e0124c4..f4b425ac 100644
+--- a/model/nr-ue-phy.cc
++++ b/model/nr-ue-phy.cc
+@@ -1572,7 +1572,9 @@ NrUePhy::DoReset()
+     m_raPreambleId = 255; // value out of range
+     m_isConnected = false;
+     m_avgIntCovMat = {};
+-    PurgeStaleSlotAllocInfo();
++    ClearSlotAllocInfo();
++    m_currSlotAllocInfo.m_varTtiAllocInfo.clear();
++    m_packetBurstMap.clear();
+ }
+ 
+ void
+-- 
+2.48.1
+

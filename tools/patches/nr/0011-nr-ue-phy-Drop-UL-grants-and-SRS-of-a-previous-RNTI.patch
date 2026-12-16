@@ -1,0 +1,54 @@
+From a81242ad93bf414060da25fc4636f7780f6e5ca5 Mon Sep 17 00:00:00 2001
+From: dpugliese6 <daniele.pugliese@poliba.it>
+Date: Tue, 15 Dec 2026 10:48:01 +0000
+Subject: [PATCH] nr-ue-phy: Drop UL grants and SRS of a previous RNTI
+
+After a handover the UE PHY still holds the UL DATA and SRS allocations
+scheduled by the source cell, stamped with the old RNTI. Executed after
+the switch, they are sent with the target cell id in slots the target
+uses for DL or CTRL, and the target gNB aborts with "gNB transmission
+overlaps in time with UE transmission" or "Cannot receive DATA while
+receiving CTRL". Skip them, as DlData() already does for DL.
+---
+ model/nr-ue-phy.cc | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/model/nr-ue-phy.cc b/model/nr-ue-phy.cc
+index 76bbd63a..8e0124c4 100644
+--- a/model/nr-ue-phy.cc
++++ b/model/nr-ue-phy.cc
+@@ -1115,6 +1115,15 @@ NrUePhy::UlSrs(const std::shared_ptr<DciInfoElementTdma>& dci)
+ {
+     NS_LOG_FUNCTION(this);
+ 
++    if (dci->m_rnti != m_rnti)
++    {
++        // Scheduled by the cell the UE left (handover) or for its previous RNTI: transmitting
++        // it now would hit the new cell at a time it does not expect an SRS.
++        NS_LOG_DEBUG("Dropping SRS scheduled for RNTI " << dci->m_rnti << ", UE RNTI is now "
++                                                        << m_rnti);
++        return GetSymbolPeriod() * dci->m_numSym;
++    }
++
+     std::vector<int> channelRbs(GetRbNum());
+     std::iota(channelRbs.begin(), channelRbs.end(), 0);
+     SetSubChannelsForTransmission(channelRbs, dci->m_numSym);
+@@ -1253,6 +1262,15 @@ NrUePhy::UlData(const std::shared_ptr<DciInfoElementTdma>& dci)
+     {
+         return varTtiDuration;
+     }
++    if (dci->m_type == DciInfoElementTdma::DATA && dci->m_rnti != m_rnti)
++    {
++        // A UL grant of the cell the UE left (handover) or for its previous RNTI, as DlData()
++        // does for DL: sent now, it would reach the new cell in a slot or symbols that cell
++        // uses for something else (e.g. its own DL), which the PHY treats as a fatal overlap.
++        NS_LOG_DEBUG("Dropping UL grant for RNTI " << dci->m_rnti << ", UE RNTI is now "
++                                                   << m_rnti);
++        return varTtiDuration;
++    }
+     if (m_enableUplinkPowerControl)
+     {
+         m_txPower = m_powerControl->GetPuschTxPower(
+-- 
+2.48.1
+
